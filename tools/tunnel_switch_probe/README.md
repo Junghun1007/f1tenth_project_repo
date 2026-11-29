@@ -6,8 +6,8 @@
 
 | 설정 | launch 인자 |
 |---|---|
-| S1 기준 | (없음) |
-| S2 | `tunnel_valid_handover:=true` |
+| S1 기준 | `tunnel_valid_handover:=false tunnel_inside_rgb_fps:=5` |
+| S2 | `tunnel_valid_handover:=true tunnel_inside_rgb_fps:=5` |
 | S3 | `tunnel_valid_handover:=true tunnel_inside_rgb_fps:=10` |
 | S4 | `tunnel_valid_handover:=true tunnel_inside_rgb_fps:=15` |
 

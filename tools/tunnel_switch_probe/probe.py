@@ -30,9 +30,10 @@ import threading
 import time
 import urllib.request
 
+# launch 기본값이 바뀌어도 같은 비교가 되도록 인자를 모두 명시 (IR yaw 보정은 launch 기본값을 따름)
 CONFIGS = {
-    'S1': ('기준 (기능 끔)', []),
-    'S2': ('valid handover', ['tunnel_valid_handover:=true']),
+    'S1': ('기준 (기능 끔)', ['tunnel_valid_handover:=false', 'tunnel_inside_rgb_fps:=5']),
+    'S2': ('valid handover', ['tunnel_valid_handover:=true', 'tunnel_inside_rgb_fps:=5']),
     'S3': ('valid handover + 터널 안 RGB 10 FPS', ['tunnel_valid_handover:=true', 'tunnel_inside_rgb_fps:=10']),
     'S4': ('valid handover + 터널 안 RGB 15 FPS', ['tunnel_valid_handover:=true', 'tunnel_inside_rgb_fps:=15']),
 }

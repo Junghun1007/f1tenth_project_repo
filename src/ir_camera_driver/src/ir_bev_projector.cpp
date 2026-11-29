@@ -23,6 +23,7 @@ void validateConfig(const IrBevConfig & config)
     std::isfinite(config.camera_roll_deg) &&
     std::isfinite(config.camera_pitch_down_deg) &&
     std::isfinite(config.camera_yaw_deg) &&
+    std::isfinite(config.view_yaw_offset_deg) && std::abs(config.view_yaw_offset_deg) <= 10.0 &&
     std::isfinite(config.x_min_m) &&
     std::isfinite(config.x_max_m) &&
     std::isfinite(config.y_min_m) &&
@@ -114,7 +115,9 @@ void IrBevProjector::updateMaps(const cv::Matx33d & current_rgb_to_reference)
   // bev_processor. The startup measurement is in CAM_A optical coordinates.
   const cv::Matx33d rotation_vehicle_from_current_rgb =
     rotation_vehicle_from_rgb_ * current_rgb_to_reference;
+  // 시선만 수직축으로 돌린다 (카메라 위치는 그대로) → BEV에서 바닥이 카메라를 중심으로 view_yaw_offset만큼 회전
   camera_.rotation_vehicle_from_camera =
+    bev_processor::rotationZ(bev_processor::degToRad(config_.view_yaw_offset_deg)) *
     rotation_vehicle_from_current_rgb * rotation_rgb_from_view_;
   camera_.position_vehicle_m =
     cv::Vec3d(config_.camera_x_m, config_.camera_y_m, config_.camera_height_m) +

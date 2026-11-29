@@ -43,6 +43,22 @@ ERPM/VESC 조건, X 버튼 수동 전환은 유지한다. 모든 활성 모델�
 통합은 RGB 지면/IMU 기준과 카메라 세션을 공유하므로 독립 실행과 같은 연산 부하를
 보장하는 구성은 아니다. IMU 대기 만료·각도 초과는 아래 분리 로그로 확인한다.
 
+## 전환 기본값 (2026-11-29 실측 반영)
+
+`auto_drive.launch.py tunnel_enabled:=true`의 기본값은 다음과 같다. 모두 실행 인자로 바꿀 수 있다.
+
+| 인자 | 기본 | 내용 |
+|---|---|---|
+| `tunnel_valid_handover` | `true` | TCN 전환 후 새 출처가 유효 경로를 낼 때까지(최대 `tunnel_valid_handover_max_sec` 0.5 s) 지금 출처가 유효한 동안 계속 넘긴다. `false` = 즉시 전환 |
+| `tunnel_inside_rgb_fps` | `15` | 터널 안(compute=IR) RGB BEV 처리 상한. 카메라가 안에서 약 30 FPS로 솎으므로 최대 30 |
+| `tunnel_ir_yaw_offset_deg` | `-1.2` | IR BEV를 IR 카메라 중심으로 수직축 회전(+ = 왼쪽). 공유 모드는 RGB 장착 자세에 CAM_A→CAM_B 장치 보정을 곱해 쓰므로 그 오차를 맞춘다 |
+| `tunnel_prearm` | `off` | 입구/출구 사전 준비 (실험) |
+
+`tools/tunnel_switch_probe` 정지 측정(S1~S4 각 1회, 예열 뒤): 전환 맹목 40~90 ms로 평상시 프레임 공백(40~65 ms)과 같은 수준,
+valid handover는 12회 모두 `first_valid_target`(대기 81~152 ms, 시간 초과 0). 터널 안 RGB 15 FPS에서도 IR 30 FPS·GPU 약 20%.
+IR 중앙선은 RGB보다 0.5 m에서 +1.2 cm, 1.0 m에서 +2.0~2.6 cm 왼쪽(4회 같은 방향) → 카메라(x=-0.09 m) 중심 1.2° 회전과 일치(측면 이동 ≈ 0).
+측정은 실내·정지·IR 노출 1 ms로 했으므로 실제 TCN 판정 시점과 터널 노출(20 ms) 화질은 검증하지 않았다.
+
 ## 터널 IR의 실시간 IMU 사용 옵션
 
 기존 `auto_drive.launch.py` 명령 끝에 다음 중 하나를 지정한다.
