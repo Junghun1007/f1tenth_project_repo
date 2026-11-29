@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>vesc_can_odometry</name>
+  <version>0.1.0</version>
+  <description>VESC CAN status (STATUS 1) receiver: timestamped ERPM for auto_drive odometry and vehicle
+    acceleration for camera IMU stabilization. SocketCAN or CANable 2 SLCAN. Enabled by auto_drive erpm_source:=can.</description>
+  <maintainer email="ohslo@example.com">ohslo</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

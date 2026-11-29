@@ -195,6 +195,13 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true corner_pla
   tunnel_prearm:=off              입구 사전 준비 (entry/both, 실험)
 전환 로그만 보기: ros2 topic echo /rosout --field msg | grep -E "Tunnel transition|Tunnel handover|INSIDE RGB BEV"
 전환 측정 도구(일회용): ./tools/tunnel_switch_probe/run.sh
+
+ERPM 경로 (기본 erpm_source:=uart = 기존 vesc_bridge UART + Python vehicle_dynamics):
+  erpm_source:=can                VESC CAN 상태 메시지를 C++로 직접 읽음 (vesc_can_odometry). CAN이 0.2 s 끊기면 UART로 자동 전환
+  can_backend:=slcan              CANable 2 (/dev/ttyACM0, 기본) | socketcan (can0)
+  예) ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true erpm_source:=can
+  확인: ros2 topic echo /rosout --field msg | grep -E "VESC CAN|ERPM source"
+  자세한 내용: src/vesc_can_odometry/README.md
 오프라인 비교 웹뷰: src/auto_control/tools/lane_path_lab/README_KO.md
 
 자세한 내용: src/auto_control/README.md

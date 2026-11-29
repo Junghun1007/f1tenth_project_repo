@@ -29,7 +29,7 @@ from launch.actions import (
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, LoadComposableNodes, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
@@ -102,6 +102,39 @@ def _merged_parameters(base_path, selected_path, node_name):
     if selected_path != os.path.abspath(base_path):
         parameters.update(_ros_parameters(selected_path, node_name))
     return parameters
+
+
+# 새 ERPM 경로 (erpm_source:=can): vesc_can_odometry가 vehicle_dynamics.yaml의 같은 차량 값을 쓴다
+_CAN_ESTIMATOR_KEYS = (
+    "wheel_diameter_m", "motor_pole_pairs", "motor_pinion_teeth", "spur_gear_teeth", "differential_pinion_teeth",
+    "differential_ring_teeth", "erpm_direction_sign", "speed_scale_correction", "speed_deadband_mps",
+    "speed_filter_time_constant_sec", "acceleration_filter_time_constant_sec", "maximum_speed_mps",
+    "maximum_longitudinal_acceleration_mps2", "maximum_lateral_acceleration_mps2", "maximum_yaw_rate_radps",
+    "maximum_sample_interval_sec", "sample_timeout_sec", "imu_timeout_sec", "imu_topic", "imu_yaw_axis",
+    "imu_yaw_rate_sign", "imu_yaw_rate_bias_radps", "vehicle_frame_id", "acceleration_topic", "speed_topic",
+)
+
+
+def _can_odometry_node(context):
+    """VESC CAN 상태 메시지 → 시각이 찍힌 ERPM(auto_drive) + 차량 가속도(카메라 안정화). 같은 컨테이너에 올린다."""
+    backend = LaunchConfiguration("can_backend").perform(context)
+    if backend not in ("slcan", "socketcan"):
+        raise RuntimeError("can_backend must be slcan or socketcan")
+    path = os.path.join(get_package_share_directory("vehicle_dynamics_monitor"), "config", "vehicle_dynamics.yaml")
+    with open(path) as stream:
+        dynamics = (yaml.safe_load(stream) or {}).get("/**", {}).get("ros__parameters", {})
+    parameters = {key: dynamics[key] for key in _CAN_ESTIMATOR_KEYS if key in dynamics}
+    parameters.update({
+        "backend": backend,
+        "can_interface": LaunchConfiguration("can_interface").perform(context),
+        "slcan_channel": LaunchConfiguration("slcan_channel").perform(context),
+        "slcan_bitrate": int(LaunchConfiguration("slcan_bitrate").perform(context)),
+        "can_controller_id": int(LaunchConfiguration("can_controller_id").perform(context)),
+        "erpm_stamped_topic": "/vesc/can/erpm_stamped",
+        "erpm_topic": "/vesc/can/measured_erpm",
+    })
+    return ComposableNode(package="vesc_can_odometry", plugin="vesc_can_odometry::VescCanOdometryNode",
+                          name="vesc_can_odometry", parameters=[parameters])
 
 
 def _bool_arg(context, name):
@@ -217,6 +250,9 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     if mode not in ("drive", "detect"):
         raise RuntimeError("mode must be drive or detect")
     tunnel = _bool_arg(context, "tunnel_enabled")
+    erpm_source = LaunchConfiguration("erpm_source").perform(context)
+    if erpm_source not in ("uart", "can"):
+        raise RuntimeError("erpm_source must be uart or can")
     inside_rgb_fps = LaunchConfiguration("tunnel_inside_rgb_fps").perform(context)
     try:
         inside_rgb_fps_value = float(inside_rgb_fps)
@@ -361,6 +397,9 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
         minimum = float(drive_overrides.get("drive.minimum_speed_mps", drive_tuning.get("drive.minimum_speed_mps", 1.1)))
         if minimum >= maximum:   # auto_drive 시작 검사에서 죽고 웹도 안 열리므로 실행 전에 알린다
             raise RuntimeError(f"min_speed_mps ({minimum}) must be below the maximum speed ({maximum})")
+    if erpm_source == "can":   # 새 경로: CAN ERPM 우선, 끊기면 UART(vesc_bridge)로 자동 전환
+        drive_overrides["topics.measured_erpm_stamped"] = "/vesc/can/erpm_stamped"
+        nodes.append(_can_odometry_node(context))
     # 주행 컴포넌트(웹 화면 포함)는 카메라 시작 측정보다 먼저 컨테이너에 올린다
     # → 실행하자마자 브라우저가 열리고 점검 영역에서 카메라 자세 측정 진행을 볼 수 있다
     context.launch_configurations["first_composable_nodes_json"] = json.dumps([{
@@ -428,7 +467,7 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
         }.items(),
     )
     return [LogInfo(msg=(
-        "[auto drive] mode=" + mode + " | tunnel=" + str(tunnel).lower() +
+        "[auto drive] mode=" + mode + " | tunnel=" + str(tunnel).lower() + " | erpm=" + erpm_source +
         " | lane=" + lane_topic + " | web=http://<jetson-ip>:" + LaunchConfiguration("web_port").perform(context) +
         " | drive_yaml=" + LaunchConfiguration("drive_params_file").perform(context) +
         " | detector_yaml=" + LaunchConfiguration("line_detactor_params_file").perform(context) +
@@ -478,7 +517,9 @@ def generate_launch_description():
     # 속도·가속도 (IMU 영상 안정화가 주행 중 차 가속도를 빼는 데 씀)
     dynamics_node = Node(
         package="vehicle_dynamics_monitor", executable="vehicle_dynamics_node", name="vehicle_dynamics_node", output="screen",
-        condition=IfCondition(LaunchConfiguration("dynamics_enabled")),
+        # erpm_source:=can이면 vesc_can_odometry가 같은 가속도 토픽을 내므로 띄우지 않는다 (CAN 어댑터도 한 프로세스만 연다)
+        condition=IfCondition(PythonExpression(["'", LaunchConfiguration("dynamics_enabled"), "' == 'true' and '",
+                                                LaunchConfiguration("erpm_source"), "' != 'can'"])),
         parameters=[dynamics_config, {
             "input_mode": LaunchConfiguration("input_mode"),
             "can_interface": LaunchConfiguration("can_interface"),
@@ -521,6 +562,12 @@ def generate_launch_description():
         DeclareLaunchArgument("joy_enabled", default_value="true"),
         DeclareLaunchArgument("controller_name_contains", default_value="8BitDo"),
         DeclareLaunchArgument("dynamics_enabled", default_value="true"),
+        DeclareLaunchArgument("erpm_source", default_value="uart",
+                              description="uart: 기존 (vesc_bridge ERPM + Python vehicle_dynamics) | "
+                                          "can: VESC CAN 상태 메시지를 C++로 직접 읽음 (CAN 끊기면 UART로 자동 전환)"),
+        DeclareLaunchArgument("can_backend", default_value="slcan",
+                              description="erpm_source:=can의 CAN 장치: slcan (CANable 2 USB 시리얼, slcan_channel) | "
+                                          "socketcan (커널 can_interface, 예: can0)"),
         DeclareLaunchArgument("input_mode", default_value="ros_topic"),
         DeclareLaunchArgument("can_interface", default_value="can0"),
         DeclareLaunchArgument("slcan_channel", default_value="/dev/ttyACM0"),

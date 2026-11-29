@@ -7,6 +7,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rcl_interfaces/msg/parameter_event.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joy.hpp>
@@ -277,7 +278,17 @@ public:
                                                            rclcpp::QoS(rclcpp::KeepLast(5)).reliable());
     // ---- 차량 입력 ----
     erpm_sub_ = create_subscription<std_msgs::msg::Int32>(declare_parameter<std::string>("topics.measured_erpm", "vesc/measured_erpm"), command_qos,
-      [this](std_msgs::msg::Int32::ConstSharedPtr m) { loop_->on_erpm(m->data, acd::now_sec()); }, vehicle);
+      [this](std_msgs::msg::Int32::ConstSharedPtr m) { on_uart_erpm(m->data); }, vehicle);
+    // 새 경로 (erpm_source:=can): VESC CAN 상태 메시지의 수신 시각이 찍힌 ERPM. 비어 있으면 기존 UART만 쓴다.
+    // 둘 다 들어오면 CAN을 쓰고, CAN이 erpm.can_fallback_sec 넘게 끊기면 UART로 넘어간다 (같은 ERPM을 두 번 넣지 않음)
+    const auto erpm_stamped_topic = declare_parameter<std::string>("topics.measured_erpm_stamped", "");
+    can_fallback_sec_ = declare_parameter<double>("erpm.can_fallback_sec", 0.2);
+    if (!std::isfinite(can_fallback_sec_) || can_fallback_sec_ <= 0.0) throw std::invalid_argument("erpm.can_fallback_sec must be positive");
+    if (!erpm_stamped_topic.empty()) {
+      erpm_stamped_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(erpm_stamped_topic, rclcpp::SensorDataQoS(),
+        [this](geometry_msgs::msg::Vector3Stamped::ConstSharedPtr m) { on_can_erpm(*m); }, vehicle);
+      RCLCPP_INFO(get_logger(), "ERPM source: CAN %s (UART fallback after %.2f s)", erpm_stamped_topic.c_str(), can_fallback_sec_);
+    }
     connected_sub_ = create_subscription<std_msgs::msg::Bool>(declare_parameter<std::string>("topics.vesc_connected", "vesc/connected"), state_qos,
       [this](std_msgs::msg::Bool::ConstSharedPtr m) { loop_->on_vesc_connected(m->data, acd::now_sec()); }, vehicle_latched);
     mode_sub_ = create_subscription<std_msgs::msg::String>(declare_parameter<std::string>("topics.handover_mode", "auto_drive/handover/mode"), state_qos,
@@ -506,6 +517,28 @@ private:
     last_lane_t_ = acd::now_sec();
     publish(loop_->on_lane(lane, acd::now_sec(), source));
     publish_hints();   // 다음 프레임의 기준 중앙선 요청 (콘이 근처일 때만)
+  }
+
+  // ---- ERPM 입력 (기존 UART / 새 CAN) ----
+  void on_uart_erpm(int erpm) {
+    const double t = acd::now_sec();
+    if (erpm_stamped_sub_ && t - last_can_erpm_rx_ <= can_fallback_sec_) return;   // CAN이 살아 있으면 CAN만
+    if (erpm_stamped_sub_) set_erpm_source("UART fallback");
+    loop_->on_erpm(erpm, t);
+  }
+
+  void on_can_erpm(const geometry_msgs::msg::Vector3Stamped & m) {
+    if (!std::isfinite(m.vector.x)) return;
+    last_can_erpm_rx_ = acd::now_sec();
+    set_erpm_source("CAN");
+    // 측정 시각 = CAN 수신 시각 (UART는 도착 시각). 늦게 도착한 역순 표본은 필터가 스스로 건너뛴다
+    loop_->on_erpm(static_cast<int>(std::lround(m.vector.x)), steady_from_stamp(m.header.stamp));
+  }
+
+  void set_erpm_source(const char * source) {
+    if (erpm_source_ == source) return;
+    RCLCPP_INFO(get_logger(), "ERPM source: %s -> %s", erpm_source_.empty() ? "-" : erpm_source_.c_str(), source);
+    erpm_source_ = source;
   }
 
   // Web and joystick cannot arm the car while a tunnel override request is in flight.
@@ -1338,6 +1371,9 @@ private:
   double refit_t0_{0};
   std::string refit_failure_;   // status_m_
   rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr erpm_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr erpm_stamped_sub_;
+  double can_fallback_sec_{0.2}, last_can_erpm_rx_{-1e9};   // vehicle 콜백 그룹에서만 씀
+  std::string erpm_source_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr connected_sub_, force_ir_sub_;
   rclcpp::Client<ForceIr>::SharedPtr force_ir_client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr mode_sub_, startup_sub_, lane_model_sub_, tunnel_sub_, tcn_sub_;

@@ -23,6 +23,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>vehicle_dynamics_monitor</exec_depend>
   <exec_depend>vesc_bridge</exec_depend>
+  <exec_depend>vesc_can_odometry</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

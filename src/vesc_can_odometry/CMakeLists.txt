@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.16)
+project(vesc_can_odometry LANGUAGES CXX)
+
+if(NOT CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Wall -Wextra)
+endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(Threads REQUIRED)
+
+# ROS 없는 부분 (해석·속도 계산·CAN 장치): 호스트 테스트와 같이 쓴다
+add_library(vesc_can_backend STATIC src/can_backend.cpp)
+target_include_directories(vesc_can_backend PUBLIC include)
+set_target_properties(vesc_can_backend PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(vesc_can_backend Threads::Threads)
+
+add_library(vesc_can_odometry_component SHARED src/vesc_can_odometry_node.cpp)
+target_include_directories(vesc_can_odometry_component PRIVATE include)
+ament_target_dependencies(vesc_can_odometry_component rclcpp rclcpp_components std_msgs sensor_msgs geometry_msgs)
+target_link_libraries(vesc_can_odometry_component vesc_can_backend)
+rclcpp_components_register_nodes(vesc_can_odometry_component "vesc_can_odometry::VescCanOdometryNode")
+install(TARGETS vesc_can_odometry_component LIBRARY DESTINATION lib)
+
+if(BUILD_TESTING)
+  add_executable(vesc_can_odometry_host_test test/host_test.cpp)
+  target_link_libraries(vesc_can_odometry_host_test vesc_can_backend)
+  add_test(NAME vesc_can_odometry_host_test COMMAND vesc_can_odometry_host_test)
+endif()
+
+ament_package()
