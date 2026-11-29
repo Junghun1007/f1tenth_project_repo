@@ -5,6 +5,12 @@
 
 const qs = new URLSearchParams(location.search);
 const DEMO = qs.has("demo");
+const consolePreview = DEMO ? createConsolePreview(qs) : null;
+document.getElementById("sessionKind").textContent = DEMO ? "로컬 데모" : "차량 연결";
+const sceneChoice = document.getElementById("sceneChoice");
+document.getElementById("sceneLabel").hidden = !DEMO;
+sceneChoice.value = qs.get("scene") || "";
+if (DEMO) document.querySelector(".save-hint").textContent = "현재 데모 적용값을 YAML 파일로 다운로드";
 const $ = (id) => document.getElementById(id);
 // 표시 범위 (m): BEV 영상은 x 0~3 m, y ±0.6 m (120×300, 1 px = 1 cm). 아래 0.5 m는 차량 표시용 여백
 const BEV = { xMax: 3.0, xMin: -0.5, yHalf: 0.6, imageXMin: 0.0, pxPerM: 200 };
@@ -57,7 +63,7 @@ function renderErpm(e) {
 
 // ---------- 서버 통신 ----------
 async function post(path, body) {
-  if (DEMO) return { ok: true, reason: "" };
+  if (DEMO) return consolePreview.request(path, body);
   if (path === "/api/view") body = Object.assign({ client: clientId }, body || {});
   try {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -105,18 +111,18 @@ function setLink(ok) {
   }
   connected = ok;
   if (!ok) {
+    $("speedValue").textContent = "—";
     $("btnForceIr").disabled = true;
     $("btnCameraReset").disabled = true;
     $("tcnStatus").textContent = "연결 끊김";
   }
   const el = $("link");
-  el.textContent = ok ? "연결됨" : "연결 끊김";
+  el.textContent = ok ? (DEMO ? "재생 중" : "연결됨") : "연결 끊김";
   el.className = "link" + (ok ? " ok" : "");
 }
 
 async function loadParams() {
-  const url = DEMO ? "demo/params.json" : "/api/params";
-  try { params = (await (await fetch(url, { cache: "no-store" })).json()).params; } catch (e) { params = []; }
+  try { params = DEMO ? await consolePreview.parameters() : (await (await fetch("/api/params", { cache: "no-store" })).json()).params; } catch (e) { params = []; }
   renderParams();
   if (latest) renderLaneModels(latest.lane_models, latest.tunnel?.enabled);   // 차선 모델 이름은 파라미터 목록에서 온다
 }
@@ -282,8 +288,7 @@ function usageRow(name, value) {
 const tunnelChart = $("tcnChart");
 const tcnCtx = tunnelChart.getContext("2d");
 const chartStyle = getComputedStyle($("tcnPanel"));
-const tcnColors = ["--tcn-entry", "--tcn-exit", "--tcn-switch", "--dim", "--line"]
-  .map((name) => chartStyle.getPropertyValue(name).trim());
+const chartColorProperties = ["--tcn-entry", "--tcn-exit", "--tcn-switch", "--dim", "--line"];
 const tcnWindow = 12;
 let tcnTime = 0;
 let tcnSamples = [];
@@ -305,7 +310,7 @@ function drawTunnelChart(threshold) {
   const start = tcnTime - tcnWindow;
   const x = (t) => left + (t - start) / tcnWindow * (right - left);
   const y = (score) => bottom - score * (bottom - top);
-  const [entryColor, exitColor, switchColor, labelColor, gridColor] = tcnColors;
+  const [entryColor, exitColor, switchColor, labelColor, gridColor] = chartColorProperties.map(name => chartStyle.getPropertyValue(name).trim());
   const line = (x1, y1, x2, y2) => {
     c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
   };
@@ -480,6 +485,9 @@ function render() {
   const f = latest;
   if (!f) return;
   const previewOn = $("togPreview").checked;
+  $("speedValue").textContent = connected && previewOn && Number.isFinite(f.vehicle?.speed) ? f.vehicle.speed.toFixed(2) : "—";
+  if ($("main").classList.contains("preview-off") === previewOn) selectMonitorView(monitorView, previewOn);
+  $("sensorEmpty").hidden = Boolean(f.tunnel?.enabled || f.camera_exposure || f.lane_models);
   const tunnel = f.tunnel || {};
   $("main").hidden = !previewOn && !tunnel.enabled && !f.camera_exposure && !f.lane_models;
   $("main").classList.toggle("preview-off", !previewOn);
@@ -901,7 +909,7 @@ async function demo() {
       g.inspection.models[1] = { name: "YOLOX-tiny 512x320", status: "LOADING", stage: "TensorRT 엔진 생성", elapsed_s: 48, message: "" };
       g.vehicle = { speed: 0, target: 0, steer_deg: 0, cte: 0, duty: 0, brake: 0 };
     }
-    const scene = qs.get("scene");
+    const scene = sceneChoice.value;
     g.handover = qs.get("handover") || (g.state === "DRIVING" || g.state === "STOPPING" ? "AUTO" : g.state === "MANUAL" ? "MANUAL" : "AUTO");
     g.joystick = !qs.has("nojoy");
     // ERPM 통신 방식: &erpm=uart | can (기본) | fallback
@@ -978,9 +986,9 @@ async function demo() {
     }
     return g;
   };
-  const step = () => { latest = tweak(frames[i]); render(); if (!qs.has("still")) i = (i + 1) % frames.length; };
+  const step = () => { latest = consolePreview.frame(tweak(frames[i])); render(); if (!qs.has("still")) i = (i + 1) % frames.length; };
   setLink(true); step();
-  if (!qs.has("still")) setInterval(step, 50);
+  setInterval(step, 100);
 }
 
 bind();
