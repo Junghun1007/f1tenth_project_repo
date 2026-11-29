@@ -137,6 +137,8 @@ th { color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--line); 
 /* auto_control 추가: 안전 전환·차선 소스 칩, 주행 상태, 신호등 */
 .chipx { padding: 4px 10px; border-radius: 4px; font-weight: 700; background: #333; color: var(--dim); }
 .chipx.AUTO { background: #0e3b2a; color: #9ee6b8; } .chipx.STOPPING { background: var(--warn); color: #222; }
+.chipx.CAN { background: #1e3a8a; color: #dbeafe; } .chipx.UART { background: #1f2937; color: var(--text); }
+.chipx.UART_FALLBACK { background: var(--warn); color: #222; } .chipx.NONE { background: #7f1d1d; color: #fff; }
 .chipx.MANUAL { background: #4b5563; color: #fff; } .chipx.IR { background: #6d28d9; color: #fff; } .chipx.RGB { background: #1f2937; color: var(--text); }
 .l-veh { background: #f43f5e; } .l-stop { background: #22c55e; height: 5px !important; }
 .drive-state .ds-main { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }

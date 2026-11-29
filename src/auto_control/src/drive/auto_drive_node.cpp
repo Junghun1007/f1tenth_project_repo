@@ -522,14 +522,15 @@ private:
   // ---- ERPM 입력 (기존 UART / 새 CAN) ----
   void on_uart_erpm(int erpm) {
     const double t = acd::now_sec();
-    if (erpm_stamped_sub_ && t - last_can_erpm_rx_ <= can_fallback_sec_) return;   // CAN이 살아 있으면 CAN만
+    last_uart_erpm_rx_.store(t);
+    if (erpm_stamped_sub_ && t - last_can_erpm_rx_.load() <= can_fallback_sec_) return;   // CAN이 살아 있으면 CAN만
     if (erpm_stamped_sub_) set_erpm_source("UART fallback");
     loop_->on_erpm(erpm, t);
   }
 
   void on_can_erpm(const geometry_msgs::msg::Vector3Stamped & m) {
     if (!std::isfinite(m.vector.x)) return;
-    last_can_erpm_rx_ = acd::now_sec();
+    last_can_erpm_rx_.store(acd::now_sec());
     set_erpm_source("CAN");
     // 측정 시각 = CAN 수신 시각 (UART는 도착 시각). 늦게 도착한 역순 표본은 필터가 스스로 건너뛴다
     loop_->on_erpm(static_cast<int>(std::lround(m.vector.x)), steady_from_stamp(m.header.stamp));
@@ -1103,6 +1104,15 @@ private:
           << ",\"camera_reset_allowed\":" << (can_reset_camera ? "true" : "false")
           << ",\"camera_reset_pending\":" << (camera_reset_at_.load() > 0.0 ? "true" : "false");
       }
+      {   // ERPM 통신 방식 (웹 헤더 칩): 설정(uart/can)과 지금 실제로 쓰는 경로, 마지막 수신 뒤 경과 ms
+        const double can_age = now - last_can_erpm_rx_.load(), uart_age = now - last_uart_erpm_rx_.load();
+        const bool can_mode = static_cast<bool>(erpm_stamped_sub_);
+        const char * active = can_mode && can_age <= can_fallback_sec_ ? "CAN" : uart_age <= 0.5 ? (can_mode ? "UART_FALLBACK" : "UART") : "NONE";
+        x << ",\"erpm\":{\"mode\":\"" << (can_mode ? "can" : "uart") << "\",\"active\":\"" << active << "\"";
+        if (can_mode && can_age < 1e6) x << ",\"can_age_ms\":" << std::lround(can_age * 1000.0);
+        if (uart_age < 1e6) x << ",\"uart_age_ms\":" << std::lround(uart_age * 1000.0);
+        x << "}";
+      }
       x << ",\"lane_models\":" << lane_models_json();
       if (tunnel_enabled_) x << ",\"tcn\":" << tcn_telemetry_.json(now - t_start_);
       x << ",\"camera_exposure\":" << camera_exposure_json();
@@ -1372,8 +1382,9 @@ private:
   std::string refit_failure_;   // status_m_
   rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr erpm_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr erpm_stamped_sub_;
-  double can_fallback_sec_{0.2}, last_can_erpm_rx_{-1e9};   // vehicle 콜백 그룹에서만 씀
-  std::string erpm_source_;
+  double can_fallback_sec_{0.2};
+  std::atomic<double> last_can_erpm_rx_{-1e9}, last_uart_erpm_rx_{-1e9};   // ERPM 콜백이 쓰고 웹 텔레메트리가 읽음
+  std::string erpm_source_;   // 로그용 (vehicle 콜백 그룹에서만)
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr connected_sub_, force_ir_sub_;
   rclcpp::Client<ForceIr>::SharedPtr force_ir_client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr mode_sub_, startup_sub_, lane_model_sub_, tunnel_sub_, tcn_sub_;

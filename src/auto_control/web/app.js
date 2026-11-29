@@ -1,6 +1,6 @@
 // auto_control 브라우저 화면 (cone_drive_test/web/app.js에서 시작). Jetson은 수치·좌표만 보내고 그림은 여기서 그린다.
 // 데모: index.html?demo (demo/frames.json 재생), &mode=detect, &state=INSPECTING, &params=1, &bev=1, &cam=1,
-//       &scene=red (빨간불 정지 접근) | green | lead (앞차 추종) | tunnel (IR 터널), &handover=MANUAL
+//       &scene=red (빨간불 정지 접근) | green | lead (앞차 추종) | tunnel (IR 터널), &handover=MANUAL, &erpm=uart|can|fallback
 "use strict";
 
 const qs = new URLSearchParams(location.search);
@@ -34,6 +34,25 @@ try { clientId = localStorage.getItem("cdt_client") || ""; } catch (e) { /* 저�
 if (!clientId) {
   clientId = Math.random().toString(36).slice(2, 10);
   try { localStorage.setItem("cdt_client", clientId); } catch (e) { /* 저장소 없음 */ }
+}
+
+// ERPM 통신 방식 칩: 설정(erpm_source:=uart|can)과 지금 실제로 쓰는 경로
+function renderErpm(e) {
+  const chip = $("erpmChip");
+  chip.hidden = !e;
+  if (!e) return;
+  const age = (ms) => (ms === undefined ? "" : ms < 1000 ? ` ${ms} ms` : " 끊김");
+  const text = {
+    CAN: "ERPM CAN" + age(e.can_age_ms),
+    UART: "ERPM UART" + age(e.uart_age_ms),
+    UART_FALLBACK: "ERPM UART (CAN 끊김)",
+    NONE: "ERPM 없음",
+  }[e.active] || "ERPM " + e.active;
+  chip.className = "chipx " + e.active;
+  chip.textContent = text;
+  chip.title = `ERPM 통신 방식 (오도메트리) · 설정 erpm_source:=${e.mode}` +
+    (e.can_age_ms !== undefined ? ` · CAN 마지막 수신 ${e.can_age_ms} ms 전` : "") +
+    (e.uart_age_ms !== undefined ? ` · UART 마지막 수신 ${e.uart_age_ms} ms 전` : "");
 }
 
 // ---------- 서버 통신 ----------
@@ -479,6 +498,7 @@ function render() {
     const h = $("handoverChip"); h.className = "chipx " + f.handover;
     h.textContent = "전환 " + ({ AUTO: "AUTO", STOPPING: "제동 중", MANUAL: "MANUAL" }[f.handover] || f.handover);
   }
+  renderErpm(f.erpm);
   const forceIr = $("btnForceIr");
   const stopped = ["READY", "MANUAL"].includes(f.state);
   // 전환 안전 정책 제거: 강제 IR은 주행 중에도 바꿀 수 있고, IR 차선을 기다리지 않는다
@@ -884,6 +904,11 @@ async function demo() {
     const scene = qs.get("scene");
     g.handover = qs.get("handover") || (g.state === "DRIVING" || g.state === "STOPPING" ? "AUTO" : g.state === "MANUAL" ? "MANUAL" : "AUTO");
     g.joystick = !qs.has("nojoy");
+    // ERPM 통신 방식: &erpm=uart | can (기본) | fallback
+    const erpmDemo = qs.get("erpm") || "can";
+    g.erpm = erpmDemo === "uart" ? { mode: "uart", active: "UART", uart_age_ms: 9 } :
+      erpmDemo === "fallback" ? { mode: "can", active: "UART_FALLBACK", can_age_ms: 640, uart_age_ms: 8 } :
+      { mode: "can", active: "CAN", can_age_ms: 4, uart_age_ms: 11 };
     g.drive_s = g.t;
     g.tunnel = { enabled: true, source: "RGB", state: "OUTSIDE", validation_mode: true };
     g.readiness.handover_ready = true;

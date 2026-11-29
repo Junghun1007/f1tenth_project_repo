@@ -27,6 +27,10 @@ VESC 번호는 `can_controller_id` (기본 0). 차량 값(기어비·바퀴 지�
 
 ## 확인
 
+웹 화면 헤더의 **ERPM 칩**이 지금 쓰는 통신 방식을 보여 준다: `ERPM CAN 4 ms`(파랑) · `ERPM UART`(회색, 기존 방식) ·
+`ERPM UART (CAN 끊김)`(노랑, CAN이 0.2 s 넘게 안 와서 UART로 대체 중) · `ERPM 없음`(빨강). 마우스를 올리면 설정값과
+CAN·UART 각각의 마지막 수신 시간이 나온다.
+
 ```bash
 ros2 topic hz /vesc/can/erpm_stamped
 ros2 topic echo /rosout --field msg | grep -E "VESC CAN|ERPM source"
