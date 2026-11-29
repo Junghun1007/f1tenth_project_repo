@@ -217,6 +217,13 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     if mode not in ("drive", "detect"):
         raise RuntimeError("mode must be drive or detect")
     tunnel = _bool_arg(context, "tunnel_enabled")
+    inside_rgb_fps = LaunchConfiguration("tunnel_inside_rgb_fps").perform(context)
+    try:
+        inside_rgb_fps_value = float(inside_rgb_fps)
+    except ValueError:
+        raise RuntimeError("tunnel_inside_rgb_fps must be a number") from None
+    if not (math.isfinite(inside_rgb_fps_value) and 0 < inside_rgb_fps_value <= 30):   # 카메라가 터널 안에서 약 30 FPS로 솎음
+        raise RuntimeError(f"tunnel_inside_rgb_fps ({inside_rgb_fps}) must be in (0, 30]")
     validation_mode = bool(drive_tuning["tunnel.validation_mode"]) if resumed else _tunnel_validation_mode(context, drive_tuning)
     context.launch_configurations["tunnel_validation_mode"] = str(validation_mode).lower()
     preview = _bool_arg(context, "preview_enabled")
@@ -453,6 +460,7 @@ def generate_launch_description():
                 "tunnel_enabled": LaunchConfiguration("tunnel_enabled"),
                 "tunnel_validation_mode": LaunchConfiguration("tunnel_validation_mode"),
                 "tunnel_ir_imu_enabled": LaunchConfiguration("tunnel_ir_imu_enabled"),
+                "tunnel_inside_rgb_fps": LaunchConfiguration("tunnel_inside_rgb_fps"),
                 "measured_erpm_topic": _VESC["measured_erpm_topic"],
                 "vehicle_acceleration_topic": "/vehicle/dynamics/acceleration",
                 "preview_enabled": "false",
@@ -524,6 +532,8 @@ def generate_launch_description():
         DeclareLaunchArgument("tunnel_validation_mode", default_value="inherit",
                               description="inherit = drive YAML (default true); false verifies IR exposure before using frames."),
         # 실험 기능 (실행 인자로만 켬, YAML·웹 파라미터 없음). 기본 off = TCN 판정 즉시 전환
+        DeclareLaunchArgument("tunnel_inside_rgb_fps", default_value="5.0",
+                              description="터널 안 RGB 차선(BEV) 처리 상한 FPS (0~30, 기본 5). 높이면 GPU 부하 증가"),
         DeclareLaunchArgument("tunnel_prearm", default_value="off",
                               description="off | entry | both: TCN 점수가 tunnel_prearm_score를 넘으면 선택 전 IR(진입)·RGB 노출 복원(탈출)을 미리 켬"),
         DeclareLaunchArgument("tunnel_prearm_score", default_value="0.3",

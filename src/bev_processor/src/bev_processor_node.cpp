@@ -291,6 +291,16 @@ public:
       [this](std_msgs::msg::String::ConstSharedPtr) {startRefit();});
     const auto image_qos = rclcpp::SensorDataQoS().keep_last(1);
     if (declare_parameter<bool>("tunnel.enabled",false)) {
+      // 터널 안(compute_source=IR) RGB BEV 처리 상한. 카메라가 INSIDE에서 약 30 FPS로 솎으므로 그 이상은 의미 없음
+      const double inside_rgb_fps=declare_parameter<double>("tunnel.inside_rgb_fps",5.0);
+      if (!std::isfinite(inside_rgb_fps) || inside_rgb_fps<=0.0 || inside_rgb_fps>30.0) {
+        throw std::invalid_argument("tunnel.inside_rgb_fps must be in (0, 30]");
+      }
+      // 도착 시각 흔들림으로 한 장 더 버려지지 않게 5 ms 여유 (30 FPS 입력에서 15 FPS가 10 FPS로 떨어지는 것 방지)
+      tunnel_rgb_standby_interval_=std::max(SteadyClock::duration::zero(),
+        std::chrono::duration_cast<SteadyClock::duration>(std::chrono::duration<double>(1.0/inside_rgb_fps)) -
+        std::chrono::milliseconds(5));
+      RCLCPP_INFO(get_logger(),"Tunnel INSIDE RGB BEV limit: %.1f FPS (%.0f ms)",inside_rgb_fps,1000.0/inside_rgb_fps);
       rclcpp::SubscriptionOptions tunnel_options;
       tunnel_options.use_intra_process_comm=rclcpp::IntraProcessSetting::Disable;
       tunnel_compute_sub_=create_subscription<std_msgs::msg::String>(
@@ -1146,7 +1156,7 @@ private:
   void onBevInput(camera_driver::msg::BevInput::ConstSharedPtr message)
   {
     const auto now=SteadyClock::now();
-    if (tunnel_rgb_standby_ && now-last_tunnel_rgb_input_<std::chrono::milliseconds(200)) {return;}
+    if (tunnel_rgb_standby_ && now-last_tunnel_rgb_input_<tunnel_rgb_standby_interval_) {return;}
     last_tunnel_rgb_input_=now;
     received_total_.fetch_add(1U, std::memory_order_relaxed);
     received_interval_.fetch_add(1U, std::memory_order_relaxed);
@@ -2271,6 +2281,7 @@ private:
   std::mutex input_mutex_;
   bool tunnel_rgb_standby_{false};
   SteadyClock::time_point last_tunnel_rgb_input_{};
+  SteadyClock::duration tunnel_rgb_standby_interval_{std::chrono::milliseconds(200)};
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr tunnel_compute_sub_;
   std::condition_variable input_cv_;
   camera_driver::msg::BevInput::ConstSharedPtr latest_input_;

@@ -264,6 +264,8 @@ def generate_launch_description():
             DeclareLaunchArgument("tunnel_enabled", default_value="false"),
             DeclareLaunchArgument("tunnel_validation_mode", default_value="true"),
             DeclareLaunchArgument("tunnel_ir_imu_enabled", default_value="true"),
+            DeclareLaunchArgument("tunnel_inside_rgb_fps", default_value="5.0",
+                                  description="Tunnel INSIDE RGB BEV rate limit (0, 30] FPS"),
             DeclareLaunchArgument("measured_erpm_topic", default_value=_PARAMETER_FILE_DEFAULT),
             DeclareLaunchArgument("vehicle_acceleration_topic", default_value=_PARAMETER_FILE_DEFAULT),
             DeclareLaunchArgument("perception_params_file", default_value=LaunchConfiguration("bev_params_file"),
@@ -401,6 +403,7 @@ def generate_launch_description():
                                     "'", LaunchConfiguration("obstacles_enabled"), "' == 'true' or '",
                                     LaunchConfiguration("tunnel_enabled"), "' == 'true'"]), value_type=bool),
                                 "tunnel.enabled": ParameterValue(LaunchConfiguration("tunnel_enabled"), value_type=bool),
+                                "tunnel.inside_rgb_fps": ParameterValue(LaunchConfiguration("tunnel_inside_rgb_fps"), value_type=float),
                                 "startup_preview_image_enabled": ParameterValue(
                                     LaunchConfiguration("startup_preview_image_enabled"), value_type=bool),
                                 "preview_enabled": ParameterValue(
