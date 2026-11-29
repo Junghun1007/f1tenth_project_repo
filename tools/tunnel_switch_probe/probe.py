@@ -324,6 +324,8 @@ class Runner:
         self.args, self.rec, self.ros, self.web, self.out = args, rec, ros, web, out
         self.proc = None
         self.trials = []   # dict(config, trial, t_in, t_out, t_next)
+        self.ir_profile = None   # 측정용 IR(터널 안) 노출: 첫 설정에서 정하고 이후 설정에 그대로 씀
+        self.sweep = []          # (exposure_us, iso, flood, IR 결과 수, 유효율)
 
     def log(self, text):
         line = '[%s] %s' % (time.strftime('%H:%M:%S'), text)
@@ -412,6 +414,52 @@ class Runner:
         self.wait(lambda: self.state() == 'OUTSIDE', 10, '터널 상태 OUTSIDE')
         self.sleep(2)
 
+    # ---- 측정용 IR 노출 (밝은 실내에서 터널용 20 ms·ISO500·플러드는 포화) ----
+    def apply_ir_profile(self, profile):
+        exposure, iso, flood = profile
+        reply = self.web.post('/api/params', {'changes': {
+            'ir_cam.inside_exposure_us': float(exposure), 'ir_cam.inside_iso': float(iso),
+            'ir_cam.inside_flood': float(flood), 'ir_cam.inside_dot': 0.0}})
+        if not reply or not reply.get('ok', False):
+            raise Aborted('IR 노출 설정 실패: %s' % (reply or {}).get('reason', '응답 없음'))
+        self.rec.event('ir_profile', '%d/%d/%.2f' % (exposure, iso, flood))
+        self.sleep(.5)
+
+    def inside_window(self, seconds):
+        """측정하지 않는 진입 → seconds 유지 → 탈출. 터널 안 마지막 1.5초의 IR (결과 수, 유효율)."""
+        self.ros.send_override('inside')
+        self.sleep(seconds)
+        end = now()
+        with self.rec.lock:
+            ir = window(self.rec.lanes['ir_raw'], end - 1.5, end)
+        self.ros.send_override('outside')
+        self.sleep(1.5)
+        return len(ir), (sum(1 for r in ir if r[1]) / len(ir) if ir else 0.)
+
+    def choose_ir_exposure(self):
+        if self.args.ir_exposure_us:
+            return (self.args.ir_exposure_us, self.args.ir_iso, self.args.ir_flood)
+        self.log('  IR 노출 자동 선택: %s us (ISO %d, 플러드 %.1f)' % (
+            '/'.join(str(e) for e in self.args.ir_sweep), self.args.ir_iso, self.args.ir_flood))
+        best = None
+        for exposure in self.args.ir_sweep:
+            profile = (exposure, self.args.ir_iso, self.args.ir_flood)
+            self.apply_ir_profile(profile)
+            count, valid = self.inside_window(3.0)
+            self.sweep.append((exposure, self.args.ir_iso, self.args.ir_flood, count, round(valid, 2)))
+            self.log('    %5d us: IR 결과 %d개, 유효 %.0f%%' % (exposure, count, valid * 100))
+            if best is None or valid > best[0] + 1e-9:
+                best = (valid, profile)
+        if best[0] <= 0:   # 모두 무효면 차이가 없으므로 중간값 (2000 µs에 가장 가까운 후보)
+            best = (0., (min(self.args.ir_sweep, key=lambda e: abs(e - 2000)), self.args.ir_iso, self.args.ir_flood))
+        self.log('  → %d us 사용 (유효 %.0f%%)%s' % (best[1][0], best[0] * 100,
+                 '  ! 모든 노출에서 IR 무효: "IR 유효 가정" 지표로 판단' if best[0] <= 0 else ''))
+        return best[1]
+
+    def warm_up(self):
+        """측정 전 한 번 진입·탈출 (IR 첫 기동 지연이 측정 1회에 섞이지 않게)."""
+        self.inside_window(2.0)
+
     def state(self):
         with self.rec.lock:
             states = [d for _, k, d in self.rec.events if k == 'state']
@@ -422,6 +470,10 @@ class Runner:
         self.start_launch(name, extra)
         try:
             self.wait_ready()
+            if self.ir_profile is None:
+                self.ir_profile = self.choose_ir_exposure()
+            self.apply_ir_profile(self.ir_profile)
+            self.warm_up()
             self.log('  %s (%s): 진입·탈출 %d회 (밖 %.0f s / 안 %.0f s)' % (
                 name, title, self.args.trials, self.args.outside_sec, self.args.inside_sec))
             for index in range(1, self.args.trials + 1):
@@ -478,6 +530,7 @@ def analyze_transition(rec, trial, kind):
         raw = window(rec.lanes[target + '_raw'], t_cmd, t_end)
         fwd = window(rec.lanes[target + '_fwd'], t_cmd, t_end)
         both_fwd = sorted(window(rec.lanes['rgb_fwd'], t_cmd - 1, t_end) + window(rec.lanes['ir_fwd'], t_cmd - 1, t_end))
+        old_valid_fwd = [r[0] for r in window(rec.lanes[('rgb' if target == 'ir' else 'ir') + '_fwd'], t_cmd, t_end) if r[1]]
     tcn_event = first([r[0] for r in tcn if r[5] == kind])
     states = [d for t, k, d in events if k == 'state']
     selected = first([t for t, k, d in events if k == 'selected_source' and d == target.upper()])
@@ -497,6 +550,8 @@ def analyze_transition(rec, trial, kind):
         'steady_gap_ms': round(max_gap(valid_fwd, t_cmd - 1, t_cmd) * 1000),
         'blind_ms': round(max_gap(valid_fwd, t_cmd, horizon) * 1000),
         'any_fwd_gap_ms': round(max_gap([r[0] for r in both_fwd], t_cmd, horizon) * 1000),
+        # 새 출처 결과가 유효였다고 가정: 옛 출처 유효 전달이 끊긴 뒤 새 출처 결과가 처음 도착하기까지
+        'assumed_blind_ms': round(max_gap(sorted(old_valid_fwd + [r[0] for r in raw]), t_cmd, horizon) * 1000),
     }
 
 
@@ -566,15 +621,17 @@ def fmt(v):
     return ('%.0f' % v) if abs(v) >= 10 else ('%.1f' % v)
 
 
-def summarize(rows, options):
+def summarize(rows, options, sweep=(), profile=None):
     lines = ['RGB <-> IR 차선 전환 측정 요약 (터널 없이 TCN 강제 판정, 정지 상태)',
-             '맹목 = 제어기에 유효 경로가 안 들어온 가장 긴 시간 (전환 뒤 3초). 평상시 = 전환 전 1초 동안 같은 값', '']
+             '맹목 = 제어기에 유효 경로가 안 들어온 가장 긴 시간 (전환 뒤 3초). 평상시 = 전환 전 1초 동안 같은 값',
+             '유효 가정 = 새 출처 결과가 도착하기만 하면 유효로 본 값 (IR이 실내에서 무효일 때 이 값으로 판단)', '']
     for name in [c for c in CONFIGS if any(r['config'] == c for r in rows)]:
         group = [r for r in rows if r['config'] == name]
-        lines.append('[%s] %s  (%d회, 첫 회는 IR 첫 기동 포함)' % (name, CONFIGS[name][0], len(group)))
+        lines.append('[%s] %s  (%d회, 예열 1회 뒤 측정)' % (name, CONFIGS[name][0], len(group)))
         for kind, label in (('entry', '진입 RGB→IR'), ('exit', '탈출 IR→RGB')):
             lines.append('  %s' % label)
             lines.append('    맹목                 %s' % stat_text([r[kind + '_blind_ms'] for r in group]))
+            lines.append('    맹목 (새 출처 유효 가정) %s' % stat_text([r[kind + '_assumed_blind_ms'] for r in group]))
             lines.append('    평상시 최대 공백      %s' % stat_text([r[kind + '_steady_gap_ms'] for r in group]))
             lines.append('    TCN 이벤트            %s' % stat_text([r[kind + '_tcn_event_ms'] for r in group]))
             lines.append('    선택 전환             %s' % stat_text([r[kind + '_selected_ms'] for r in group]))
@@ -593,19 +650,24 @@ def summarize(rows, options):
         lines.append('  IR-RGB 중앙선 좌우 차이: 0.5 m %s cm / 1.0 m %s cm (짝 %s개)' % (
             med(group, 'ir_minus_rgb_y05_cm'), med(group, 'ir_minus_rgb_y10_cm'), sum(r['offset_pairs'] for r in group)))
         ir_valid = med(group, 'inside_ir_valid')
-        if ir_valid is not None and ir_valid < .5:
+        if ir_valid != '-' and ir_valid < .5:
             lines.append('  ! IR 유효율이 낮음: 컬러 차선이 IR에 잘 안 보이는 환경. valid handover 결과는 대기 상한(0.5 s) 영향을 받음')
         lines.append('')
+    if sweep:
+        lines.append('IR 노출 자동 선택 (ISO·플러드 고정, 터널 안 1.5초 기준): ' + ', '.join(
+            '%d us 유효 %.0f%% (%d개)' % (e, v * 100, c) for e, _, _, c, v in sweep))
+    if profile:
+        lines.append('측정에 쓴 IR 노출: %d us / ISO %d / 플러드 %.1f / 점 투사 0 (저장 안 함, 이번 실행에만)' % profile)
     lines.append('실행 옵션: %s' % options)
     return '\n'.join(lines) + '\n'
 
 
 def med(group, key):
     values = [r[key] for r in group if r.get(key) is not None]
-    return None if not values else round(statistics.median(values), 2)
+    return '-' if not values else round(statistics.median(values), 2)
 
 
-def write_results(rec, trials, out, args):
+def write_results(rec, trials, out, args, sweep=(), profile=None):
     rows = build_rows(rec, trials)
     if rows:
         with open(os.path.join(out, 'trials.csv'), 'w', newline='') as stream:
@@ -629,7 +691,12 @@ def write_results(rec, trials, out, args):
             stream.write('\n'.join(rec.rosout) + '\n')
     with open(os.path.join(out, 'trial_windows.json'), 'w') as stream:
         json.dump(trials, stream, indent=1)
-    text = summarize(rows, vars(args)) if rows else '측정된 전환 없음 (progress.log, launch_*.log 확인)\n'
+    if sweep:
+        with open(os.path.join(out, 'ir_exposure_sweep.csv'), 'w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['exposure_us', 'iso', 'flood', 'ir_results', 'valid_ratio'])
+            writer.writerows(sweep)
+    text = summarize(rows, vars(args), sweep, profile) if rows else '측정된 전환 없음 (progress.log, launch_*.log 확인)\n'
     with open(os.path.join(out, 'summary.txt'), 'w') as stream:
         stream.write(text)
     return text
@@ -638,17 +705,30 @@ def write_results(rec, trials, out, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--configs', default='S1,S2,S3,S4', help='쉼표로 (기본 S1,S2,S3,S4)')
-    parser.add_argument('--trials', type=int, default=8, help='설정당 진입·탈출 횟수 (기본 8)')
-    parser.add_argument('--outside-sec', type=float, default=5.0)
-    parser.add_argument('--inside-sec', type=float, default=6.0)
+    parser.add_argument('--trials', type=int, default=1, help='설정당 측정 진입·탈출 횟수 (기본 1, 예열 1회는 따로)')
+    parser.add_argument('--outside-sec', type=float, default=3.0)
+    parser.add_argument('--inside-sec', type=float, default=4.0)
     parser.add_argument('--ready-timeout', type=float, default=600.0, help='모델(TensorRT 첫 빌드)·IMU 보정 대기 상한 s')
     parser.add_argument('--device-release-sec', type=float, default=5.0, help='launch 종료 뒤 OAK 장치 해제 대기 s')
     parser.add_argument('--max-speed', type=float, default=0.10, help='이보다 빠르면 중단 (m/s)')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--rgb-topic', default='/line_detactor/result')
     parser.add_argument('--launch-arg', action='append', default=[], help='모든 설정에 덧붙일 launch 인자 (반복 가능)')
+    parser.add_argument('--ir-exposure-us', type=int, default=0,
+                        help='측정용 IR(터널 안) 노출 µs 고정 (0 = --ir-sweep에서 유효율이 가장 높은 값 자동 선택)')
+    parser.add_argument('--ir-sweep', default='1000,2000,4000,8000', help='자동 선택할 노출 후보 µs')
+    parser.add_argument('--ir-iso', type=int, default=100)
+    parser.add_argument('--ir-flood', type=float, default=0.0)
     parser.add_argument('--out', default='')
     args = parser.parse_args()
+    args.ir_sweep = [int(v) for v in args.ir_sweep.split(',') if v.strip()]
+    if not args.ir_exposure_us and not args.ir_sweep:
+        parser.error('--ir-exposure-us 또는 --ir-sweep 필요')
+    for value in [args.ir_exposure_us] * bool(args.ir_exposure_us) + args.ir_sweep:
+        if not 1000 <= value <= 33000:
+            parser.error('IR 노출은 1000~33000 µs')
+    if not 100 <= args.ir_iso <= 1600 or not 0 <= args.ir_flood <= 1:
+        parser.error('ISO 100~1600, 플러드 0~1')
     configs = [c.strip().upper() for c in args.configs.split(',') if c.strip()]
     unknown = [c for c in configs if c not in CONFIGS]
     if unknown:
@@ -670,7 +750,8 @@ def main():
     gpu = Tegrastats(rec, out)
     web.start()
     runner = Runner(args, rec, ros, web, out)
-    estimate = len(configs) * (90 + args.trials * (args.outside_sec + args.inside_sec) + args.outside_sec + 40) / 60
+    estimate = (len(configs) * (90 + 8 + args.trials * (args.outside_sec + args.inside_sec) + args.outside_sec + 25) +
+                (0 if args.ir_exposure_us else len(args.ir_sweep) * 5.5)) / 60
     runner.log('결과 폴더: %s' % out)
     runner.log('설정 %s × %d회, 예상 약 %.0f분 (첫 TensorRT 빌드가 있으면 더 걸림). 끝날 때까지 차를 움직이지 마세요.' % (
         ','.join(configs), args.trials, estimate))
@@ -699,7 +780,7 @@ def main():
         web.stop.set()
         gpu.close()
         rec.flush()
-        text = write_results(rec, runner.trials, out, args)
+        text = write_results(rec, runner.trials, out, args, runner.sweep, runner.ir_profile)
         ros.close()
         archive = shutil.make_archive(out, 'zip', os.path.dirname(out), os.path.basename(out))
         print('\n' + text)
