@@ -19,6 +19,10 @@ prearm은 실제 TCN 진입 점수가 있어야 켜지므로 측정하지 않는
 (ISO 100, 플러드 0, 점 투사 0)으로 바꾼다. YAML에 저장하지 않으므로 이번 실행에만 적용된다.
 IR이 끝내 무효면 요약의 "맹목 (새 출처 유효 가정)"으로 판단한다.
 
+S1에서는 전환 전에 **터널 밖 정상 상태 15초**(`--steady-sec`, 0 = 끔)를 따로 잰다: 스레드별 CPU(`/proc`),
+단계별 처리 시간(`/auto/runtime_metrics`, 웹 GUI 계측과 같은 것), 카메라에서 BEV로 넘기기 전에 덮어써진 프레임
+(`camera_driver` FPS 로그의 `superseded`), 촬영 시각 기준 RGB 프레임 손실률.
+
 ## 실행
 
 1. 다른 launch를 모두 끈다. 차는 컬러 차선 위에 정지, VESC·조이스틱은 상관없다.
@@ -33,6 +37,7 @@ IR이 끝내 무효면 요약의 "맹목 (새 출처 유효 가정)"으로 판�
 - `trials.csv` 전환 1회 = 한 줄
 - `lane_stream.csv` 모든 차선 결과 (원본 rgb_raw/ir_raw, 제어기 전달 rgb_fwd/ir_fwd)
 - `ir_exposure_sweep.csv` IR 노출 후보별 유효율
+- `threads.csv`, `runtime_metrics.csv` 정상 상태 구간의 스레드 CPU·단계별 처리 시간
 - `tcn.csv`, `handover.csv`, `events.csv`, `rosout.log`, `tegrastats.log`, `launch_S*.log`, `progress.log`
 
 ## 폐기

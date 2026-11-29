@@ -2911,6 +2911,13 @@ while True:
             *snapshot->packet,
             snapshot->sensor_timestamp,
             snapshot->generation);
+          // 최신 한 장 교체 구조: 이 루프가 늦으면 그 사이 프레임이 조용히 덮어써진다 → 개수만 센다
+          if (publish_every_frame && published_generation != 0U &&
+            snapshot->generation > published_generation + 1U)
+          {
+            publish_superseded_total_.fetch_add(
+              snapshot->generation - published_generation - 1U, std::memory_order_relaxed);
+          }
           published_generation = snapshot->generation;
 
           if (!transform.frame_usable) {
@@ -3475,7 +3482,7 @@ while True:
           "FPS: capture=%.1f/%.1f, preview=%.1f, IMU=%.1f, "
           "stabilizer=%s (mapped_frames=%lu, misses=%lu, held=%lu, "
           "output_drops=%lu), "
-          "dropped=%lu",
+          "dropped=%lu, superseded=%lu",
           capture_hz, sensor_fps_, preview_hz, imu_hz,
           stabilization_state.c_str(),
           static_cast<unsigned long>(stabilized_frames_total_.load()),
@@ -3483,7 +3490,8 @@ while True:
           static_cast<unsigned long>(
             stabilization_held_last_total_.load()),
           static_cast<unsigned long>(stabilization_output_drops_total_.load()),
-          static_cast<unsigned long>(dropped_count));
+          static_cast<unsigned long>(dropped_count),
+          static_cast<unsigned long>(publish_superseded_total_.load()));
       }
       if (imu_stabilizer_ && imu_stabilizer_->initialized()) {
         constexpr double radians_to_degrees =
@@ -3861,6 +3869,7 @@ while True:
   std::atomic<std::uint64_t> previewed_interval_{0};
   std::atomic<std::uint64_t> device_drops_total_{0};
   std::atomic<std::uint64_t> device_drops_interval_{0};
+  std::atomic<std::uint64_t> publish_superseded_total_{0};   // 처리 전에 다음 프레임에 덮어써진 장수 (누적)
   std::atomic<std::uint64_t> capture_errors_total_{0};
   std::atomic<std::uint64_t> publish_errors_total_{0};
   std::atomic<std::uint64_t> invalid_frames_total_{0};

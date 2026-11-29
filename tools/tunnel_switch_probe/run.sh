@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RGB <-> IR 차선 전환 측정: 한 번 실행하면 S1~S4를 자동으로 돌고 끝난다 (약 8~10분).
+# RGB <-> IR 차선 전환 측정: 한 번 실행하면 S1~S4를 자동으로 돌고 끝난다 (약 8~10분, S1에서 터널 밖 정상 상태 15초 포함).
 # 사용: ./tools/tunnel_switch_probe/run.sh   (옵션은 probe.py --help)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WS="$(cd "$HERE/../.." && pwd)"

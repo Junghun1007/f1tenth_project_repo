@@ -119,6 +119,8 @@ class Recorder:
         self.handovers = []  # (t, target, reason, total_ms)
         self.gpu = []        # (t, gr3d, cpu_avg, ram_mb)
         self.rosout = []
+        self.runtime = []    # (t, node, stage, fps, mean_ms, p95_ms)  /auto/runtime_metrics (가만히 두는 구간)
+        self.steady = []     # dict(config, t0, t1, threads, superseded, ...)
         self.telemetry, self.telemetry_t = None, None
         self.config = ''
         self.lane_file = open(os.path.join(out, 'lane_stream.csv'), 'w', newline='')
@@ -132,7 +134,7 @@ class Recorder:
         y05, y10 = (y_at(path, .5), y_at(path, 1.)) if ready else (None, None)
         far = max(x for x, _ in path) if path else None
         with self.lock:
-            self.lanes[key].append((t, ready, y05, y10, far))
+            self.lanes[key].append((t, ready, y05, y10, far, m.header.stamp.sec + m.header.stamp.nanosec * 1e-9))
             self.lane_csv.writerow(['%.4f' % t, self.config, key, '%d.%09d' % (m.header.stamp.sec, m.header.stamp.nanosec),
                                     int(m.centerline_valid), int(ready), len(m.centerline_points), r3(far), r3(y05), r3(y10)])
 
@@ -163,6 +165,14 @@ class Recorder:
                     self.handovers.append((t, h.get('target'), h.get('reason'), h.get('total_ms')))
                 except ValueError:
                     pass
+
+    def on_runtime(self, text):
+        try:
+            r = json.loads(text)
+        except ValueError:
+            return
+        with self.lock:
+            self.runtime.append((now(), r.get('node'), r.get('stage'), r.get('fps'), r.get('mean_ms'), r.get('p95_ms')))
 
     def on_tegrastats(self, line):
         t = now()
@@ -268,6 +278,14 @@ class Ros:
                        history=HistoryPolicy.KEEP_LAST)))
         # TCN 노드와 같은 QoS (선택기의 강제 IR 버튼과 같은 토픽)
         self.override = self.node.create_publisher(String, '/tunnel_tcn/state_override', latched)
+        # 단계별 런타임 계측 (웹 GUI와 같은 토픽: 켜기 명령이 2초 안에 다시 와야 계속 켜져 있음)
+        from std_msgs.msg import Bool
+        self.Bool = Bool
+        self.metrics_enable = self.node.create_publisher(Bool, '/auto/runtime_metrics/enabled', latched)
+        self.subs.append(self.node.create_subscription(String, '/auto/runtime_metrics', lambda m: rec.on_runtime(m.data),
+                                                       QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE,
+                                                                  durability=DurabilityPolicy.VOLATILE,
+                                                                  history=HistoryPolicy.KEEP_LAST)))
         self.rec = rec
         threading.Thread(target=rclpy.spin, args=(self.node,), daemon=True).start()
 
@@ -276,6 +294,11 @@ class Ros:
         message.data = command
         self.override.publish(message)
         self.rec.event('override', command)
+
+    def runtime_metrics(self, enabled):
+        message = self.Bool()
+        message.data = enabled
+        self.metrics_enable.publish(message)
 
     def close(self):
         try:
@@ -313,6 +336,42 @@ class Tegrastats:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             except OSError:
                 pass
+
+
+def thread_ticks():
+    """{tid: (pid, 프로세스 이름, 스레드 이름, utime+stime 틱)} — 모든 프로세스의 모든 스레드."""
+    out = {}
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            with open('/proc/%s/comm' % pid) as stream:
+                process = stream.read().strip()
+            tasks = os.listdir('/proc/%s/task' % pid)
+        except OSError:
+            continue
+        for tid in tasks:
+            try:
+                with open('/proc/%s/task/%s/stat' % (pid, tid)) as stream:
+                    stat = stream.read()
+            except OSError:
+                continue
+            name = stat[stat.find('(') + 1:stat.rfind(')')]
+            fields = stat[stat.rfind(')') + 2:].split()
+            out[int(tid)] = (int(pid), process, name, int(fields[11]) + int(fields[12]))
+    return out
+
+
+def thread_cpu(start, end, seconds):
+    """구간 동안 스레드별 CPU % (100 = 코어 하나)."""
+    hz = os.sysconf('SC_CLK_TCK')
+    rows = []
+    for tid, (pid, process, name, ticks) in end.items():
+        before = start.get(tid)
+        used = ticks - (before[3] if before and before[0] == pid else 0)
+        if used > 0:
+            rows.append((100. * used / hz / seconds, pid, process, name, tid))
+    return sorted(rows, reverse=True)
 
 
 class Aborted(Exception):
@@ -457,6 +516,24 @@ class Runner:
                  '  ! 모든 노출에서 IR 무효: "IR 유효 가정" 지표로 판단' if best[0] <= 0 else ''))
         return best[1]
 
+    def steady_window(self, name):
+        """터널 밖에서 가만히 두고 스레드별 CPU·단계별 런타임·카메라 덮어쓰기·RGB 프레임 손실을 잰다."""
+        seconds = self.args.steady_sec
+        self.log('  터널 밖 정상 상태 %.0f s 측정 (스레드 CPU · 단계별 처리 시간 · 프레임 손실)' % seconds)
+        self.ros.runtime_metrics(True)
+        self.sleep(1.5)   # 첫 1초 묶음은 버린다
+        t0, start = now(), thread_ticks()
+        end_at = t0 + seconds
+        while now() < end_at:
+            self.ros.runtime_metrics(True)
+            self.sleep(min(1., max(0., end_at - now())))
+        t1, end = now(), thread_ticks()
+        self.ros.runtime_metrics(False)
+        threads = thread_cpu(start, end, t1 - t0)
+        self.rec.steady.append(dict(config=name, t0=t0, t1=t1, threads=threads))
+        top = ', '.join('%s/%s %.0f%%' % (r[2], r[3], r[0]) for r in threads[:5])
+        self.log('    CPU 상위 스레드: %s' % top)
+
     def warm_up(self):
         """측정 전 한 번 진입·탈출 (IR 첫 기동 지연이 측정 1회에 섞이지 않게)."""
         self.inside_window(2.0)
@@ -474,6 +551,8 @@ class Runner:
             if self.ir_profile is None:
                 self.ir_profile = self.choose_ir_exposure()
             self.apply_ir_profile(self.ir_profile)
+            if self.args.steady_sec > 0 and name == self.args.steady_config:
+                self.steady_window(name)
             self.warm_up()
             self.log('  %s (%s): 진입·탈출 %d회 (밖 %.0f s / 안 %.0f s)' % (
                 name, title, self.args.trials, self.args.outside_sec, self.args.inside_sec))
@@ -556,6 +635,17 @@ def analyze_transition(rec, trial, kind):
     }
 
 
+def frame_loss(rows, period=1 / 60.):
+    """촬영 시각 간격으로 빠진 프레임 비율(%), 수신 간격 p90(ms)."""
+    stamps = [r[5] for r in rows]
+    gaps = [b - a for a, b in zip(stamps, stamps[1:]) if b > a]
+    if not gaps:
+        return None, None
+    slots = [max(1, round(g / period)) for g in gaps]
+    recv = sorted((b[0] - a[0]) * 1000 for a, b in zip(rows, rows[1:]))
+    return round(100. * sum(n - 1 for n in slots) / sum(slots), 1), round(recv[int(len(recv) * .9)], 1)
+
+
 def analyze_phase(rec, trial):
     """터널 안(진입 1 s 뒤 ~ 탈출) / 밖(탈출 1 s 뒤 ~ 다음 진입) 처리 빈도·유효율·RGB↔IR 중앙선 차이·GPU."""
     t_in, t_out, t_next = trial['t_in'], trial['t_out'], trial['t_next'] or trial['t_out'] + 5
@@ -568,7 +658,7 @@ def analyze_phase(rec, trial):
         gpu_out = [g for g in window(rec.gpu, t_out + 1, t_next) if g[1] is not None]
     rgb_times = [r[0] for r in rgb_in]
     d05, d10 = [], []
-    for t, ready, y05, y10, _ in ir:   # 수신 시각이 가장 가까운 RGB (50 ms 안)와 비교: IR - RGB (+ = IR이 왼쪽)
+    for t, ready, y05, y10, *_ in ir:   # 수신 시각이 가장 가까운 RGB (50 ms 안)와 비교: IR - RGB (+ = IR이 왼쪽)
         if not ready:
             continue
         i = bisect.bisect_left(rgb_times, t)
@@ -586,6 +676,7 @@ def analyze_phase(rec, trial):
         'inside_ir_fps': rnd(fps(ir, a, b)), 'inside_ir_valid': ratio(ir),
         'inside_rgb_fps': rnd(fps(rgb_in, a, b)), 'inside_rgb_valid': ratio(rgb_in),
         'outside_rgb_fps': rnd(fps(rgb_out, t_out + 1, t_next)), 'outside_rgb_valid': ratio(rgb_out),
+        'outside_rgb_loss_pct': frame_loss(rgb_out)[0], 'outside_rgb_recv_p90_ms': frame_loss(rgb_out)[1],
         'ir_minus_rgb_y05_cm': rnd(statistics.median(d05) * 100 if d05 else None),
         'ir_minus_rgb_y10_cm': rnd(statistics.median(d10) * 100 if d10 else None),
         'offset_pairs': len(d10),
@@ -622,7 +713,63 @@ def fmt(v):
     return ('%.0f' % v) if abs(v) >= 10 else ('%.1f' % v)
 
 
-def summarize(rows, options, sweep=(), profile=None):
+SUPERSEDED_RE = re.compile(r'\[camera_driver\] FPS: capture=([\d.]+)/.*dropped=(\d+), superseded=(\d+)')
+DETECTOR_RE = re.compile(r'\[line_detactor\] FPS: input=([\d.]+), processed=([\d.]+).*skipped=(\d+)')
+
+
+def steady_text(rec):
+    lines = []
+    for w in rec.steady:
+        t0, t1 = w['t0'], w['t1']
+        seconds = t1 - t0
+        with rec.lock:
+            rgb = window(rec.lanes['rgb_raw'], t0, t1)
+            logs = [line for line in rec.rosout if t0 <= float(line.split(' ', 1)[0]) <= t1]
+            runtime = [r for r in rec.runtime if t0 <= r[0] <= t1]
+            gpu = [g for g in window(rec.gpu, t0, t1) if g[1] is not None]
+        loss, recv90 = frame_loss(rgb)
+        lines.append('[터널 밖 정상 상태] %s, %.0f s, 차량 정지' % (w['config'], seconds))
+        lines.append('  RGB 차선 결과 %.1f FPS, 빠진 프레임 %s%% (촬영 시각 기준), 수신 간격 p90 %s ms' % (
+            len(rgb) / seconds, loss, recv90))
+        sup = [SUPERSEDED_RE.search(line) for line in logs]
+        sup = [(float(m.group(1)), int(m.group(3))) for m in sup if m]
+        if len(sup) >= 2:
+            lines.append('  카메라 수신 %.1f FPS, 처리 전에 덮어써진 프레임 %.1f장/s (camera_driver superseded)' % (
+                statistics.mean(c for c, _ in sup), (sup[-1][1] - sup[0][1]) / max(1, len(sup) - 1)))
+        else:
+            lines.append('  카메라 superseded 로그 없음 (이번 빌드 전 camera_driver?)')
+        det = [DETECTOR_RE.search(line) for line in logs]
+        det = [(float(m.group(1)), float(m.group(2)), int(m.group(3))) for m in det if m]
+        if len(det) >= 2:
+            lines.append('  검출기 입력 %.1f / 처리 %.1f FPS, 처리 전에 덮어써진 입력 %.1f장/s' % (
+                statistics.mean(d[0] for d in det), statistics.mean(d[1] for d in det),
+                (det[-1][2] - det[0][2]) / max(1, len(det) - 1)))
+        stages = {}
+        for _, node, stage, f, mean_ms, p95 in runtime:
+            stages.setdefault((node, stage), []).append((f, mean_ms, p95))
+        for (node, stage), values in sorted(stages.items(), key=lambda kv: kv[0][1]):
+            lines.append('  단계 %-20s %5.1f FPS  평균 %5.2f ms  p95 %5.2f ms  (%s)' % (
+                stage, statistics.mean(v[0] for v in values), statistics.mean(v[1] for v in values),
+                max(v[2] for v in values), node))
+        if not stages:
+            lines.append('  단계별 런타임 계측 없음')
+        if gpu:
+            lines.append('  GPU(GR3D) 평균 %.0f%% (최대 %d)  CPU 코어 평균 %.0f%%' % (
+                statistics.mean(g[1] for g in gpu), max(g[1] for g in gpu),
+                statistics.mean(g[2] for g in gpu if g[2] is not None)))
+        processes = {}
+        for cpu, pid, process, name, tid in w['threads']:
+            processes[(pid, process)] = processes.get((pid, process), 0) + cpu
+        lines.append('  프로세스 CPU (100% = 코어 1개): ' + ', '.join(
+            '%s %.0f%%' % (p[1], c) for p, c in sorted(processes.items(), key=lambda kv: -kv[1])[:8]))
+        lines.append('  스레드 CPU 상위:')
+        for cpu, pid, process, name, tid in w['threads'][:15]:
+            lines.append('    %5.1f%%  %-18s %-18s tid %d' % (cpu, process, name, tid))
+        lines.append('')
+    return lines
+
+
+def summarize(rows, options, sweep=(), profile=None, steady=()):
     lines = ['RGB <-> IR 차선 전환 측정 요약 (터널 없이 TCN 강제 판정, 정지 상태)',
              '맹목 = 제어기에 유효 경로가 안 들어온 가장 긴 시간 (전환 뒤 3초). 평상시 = 전환 전 1초 동안 같은 값',
              '유효 가정 = 새 출처 결과가 도착하기만 하면 유효로 본 값 (IR이 실내에서 무효일 때 이 값으로 판단)', '']
@@ -646,6 +793,8 @@ def summarize(rows, options, sweep=(), profile=None):
         lines.append('  터널 안: IR %s FPS (유효 %s) / RGB %s FPS (유효 %s) | 밖: RGB %s FPS' % (
             med(group, 'inside_ir_fps'), med(group, 'inside_ir_valid'), med(group, 'inside_rgb_fps'),
             med(group, 'inside_rgb_valid'), med(group, 'outside_rgb_fps')))
+        lines.append('  밖 RGB 프레임 손실 %s%% (촬영 시각 기준) / 수신 간격 p90 %s ms' % (
+            med(group, 'outside_rgb_loss_pct'), med(group, 'outside_rgb_recv_p90_ms')))
         lines.append('  GPU(GR3D): 안 %s%% / 밖 %s%%   CPU 평균(안) %s%%' % (
             med(group, 'gpu_inside_pct'), med(group, 'gpu_outside_pct'), med(group, 'cpu_inside_pct')))
         lines.append('  IR-RGB 중앙선 좌우 차이: 0.5 m %s cm / 1.0 m %s cm (짝 %s개)' % (
@@ -654,6 +803,7 @@ def summarize(rows, options, sweep=(), profile=None):
         if ir_valid != '-' and ir_valid < .5:
             lines.append('  ! IR 유효율이 낮음: 컬러 차선이 IR에 잘 안 보이는 환경. valid handover 결과는 대기 상한(0.5 s) 영향을 받음')
         lines.append('')
+    lines += list(steady)
     if sweep:
         lines.append('IR 노출 자동 선택 (ISO·플러드 고정, 터널 안 1.5초 기준): ' + ', '.join(
             '%d us 유효 %.0f%% (%d개)' % (e, v * 100, c) for e, _, _, c, v in sweep))
@@ -669,12 +819,19 @@ def med(group, key):
 
 
 def write_results(rec, trials, out, args, sweep=(), profile=None):
-    rows = build_rows(rec, trials)
-    if rows:
-        with open(os.path.join(out, 'trials.csv'), 'w', newline='') as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
+    """원본 기록을 먼저 쓰고, 분석(요약)은 실패해도 원본이 남게 한다."""
+    write_raw(rec, trials, out, sweep)
+    try:
+        return write_summary(rec, trials, out, args, sweep, profile)
+    except Exception:   # noqa: BLE001 - 측정 도구: 분석 오류는 기록하고 원본으로 다시 분석
+        import traceback
+        text = '요약 분석 중 오류 (원본 파일은 저장됨, 그대로 보내주세요)\n' + traceback.format_exc()
+        with open(os.path.join(out, 'summary.txt'), 'w') as stream:
+            stream.write(text)
+        return text
+
+
+def write_raw(rec, trials, out, sweep):
     with rec.lock:
         with open(os.path.join(out, 'events.csv'), 'w', newline='') as stream:
             writer = csv.writer(stream)
@@ -697,7 +854,28 @@ def write_results(rec, trials, out, args, sweep=(), profile=None):
             writer = csv.writer(stream)
             writer.writerow(['exposure_us', 'iso', 'flood', 'ir_results', 'valid_ratio'])
             writer.writerows(sweep)
-    text = summarize(rows, vars(args), sweep, profile) if rows else '측정된 전환 없음 (progress.log, launch_*.log 확인)\n'
+    if rec.steady:
+        with open(os.path.join(out, 'threads.csv'), 'w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['config', 'cpu_pct', 'pid', 'process', 'thread', 'tid'])
+            for w in rec.steady:
+                writer.writerows([(w['config'], '%.2f' % c, pid, p, n, tid) for c, pid, p, n, tid in w['threads']])
+        with open(os.path.join(out, 'runtime_metrics.csv'), 'w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['t', 'node', 'stage', 'fps', 'mean_ms', 'p95_ms'])
+            writer.writerows(rec.runtime)
+
+
+def write_summary(rec, trials, out, args, sweep, profile):
+    rows = build_rows(rec, trials)
+    if rows:
+        with open(os.path.join(out, 'trials.csv'), 'w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(rows)
+    steady = steady_text(rec)
+    text = summarize(rows, vars(args), sweep, profile, steady) if rows else \
+        '측정된 전환 없음 (progress.log, launch_*.log 확인)\n\n' + '\n'.join(steady) + '\n'
     with open(os.path.join(out, 'summary.txt'), 'w') as stream:
         stream.write(text)
     return text
@@ -720,8 +898,12 @@ def main():
     parser.add_argument('--ir-sweep', default='1000,2000,4000,8000', help='자동 선택할 노출 후보 µs')
     parser.add_argument('--ir-iso', type=int, default=100)
     parser.add_argument('--ir-flood', type=float, default=0.0)
+    parser.add_argument('--steady-sec', type=float, default=15.0,
+                        help='터널 밖 정상 상태 측정 시간 s (스레드 CPU·단계별 처리·프레임 손실, 0 = 끔)')
+    parser.add_argument('--steady-config', default='S1', help='정상 상태를 잴 설정 (기본 S1)')
     parser.add_argument('--out', default='')
     args = parser.parse_args()
+    args.steady_config = args.steady_config.strip().upper()
     args.ir_sweep = [int(v) for v in args.ir_sweep.split(',') if v.strip()]
     if not args.ir_exposure_us and not args.ir_sweep:
         parser.error('--ir-exposure-us 또는 --ir-sweep 필요')
@@ -751,7 +933,7 @@ def main():
     gpu = Tegrastats(rec, out)
     web.start()
     runner = Runner(args, rec, ros, web, out)
-    estimate = (len(configs) * (90 + 8 + args.trials * (args.outside_sec + args.inside_sec) + args.outside_sec + 25) +
+    estimate = (args.steady_sec + 2 + len(configs) * (90 + 8 + args.trials * (args.outside_sec + args.inside_sec) + args.outside_sec + 25) +
                 (0 if args.ir_exposure_us else len(args.ir_sweep) * 5.5)) / 60
     runner.log('결과 폴더: %s' % out)
     runner.log('설정 %s × %d회, 예상 약 %.0f분 (첫 TensorRT 빌드가 있으면 더 걸림). 끝날 때까지 차를 움직이지 마세요.' % (
