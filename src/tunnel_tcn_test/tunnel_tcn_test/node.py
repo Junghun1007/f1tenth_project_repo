@@ -285,8 +285,11 @@ def main(args=None):
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
             cv2.resizeWindow(WINDOW, 960, 760)
         last_draw = 0.
+        # 메시지가 오면 spin_once는 대기 시간과 관계없이 바로 돌아오므로 추론 지연은 같다.
+        # 프리뷰가 없을 때 1 ms로 돌면 입력이 없어도 초당 약 1000번 돌아 CPU 코어 절반을 쓴다 (실측 51%).
+        idle_wait = .001 if preview else .02
         while rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=.001)
+            rclpy.spin_once(node, timeout_sec=idle_wait)
             node.process()
             if not preview:
                 continue

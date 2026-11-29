@@ -100,6 +100,20 @@ def lane_path(m, rules=PathRules):
     return len(path) >= rules.minimum_points and span >= rules.minimum_span, path
 
 
+def boundary_y(m, points, x0, rules=PathRules, tolerance=.03):
+    """차선 경계 점들(BEV 픽셀) 중 전방 x0에 가장 가까운 점의 y (m), 3 cm 안에 없으면 None."""
+    width, height = float(m.source_width), float(m.source_height)
+    if width <= 0 or height <= 0 or not points:
+        return None
+    sx, sy = m.centerline_bev_width_m / width, m.centerline_bev_height_m / height
+    best = None
+    for p in points:
+        x = rules.x_max - (p.y + .5) * sy
+        if abs(x - x0) <= tolerance and (best is None or abs(x - x0) < best[0]):
+            best = (abs(x - x0), rules.y_max - (p.x - m.padding_left + .5) * sx)
+    return None if best is None else best[1]
+
+
 def y_at(path, x0):
     for (xa, ya), (xb, yb) in zip(path, path[1:]):
         if (xa - x0) * (xb - x0) <= 0 and xa != xb:
@@ -126,17 +140,21 @@ class Recorder:
         self.lane_file = open(os.path.join(out, 'lane_stream.csv'), 'w', newline='')
         self.lane_csv = csv.writer(self.lane_file)
         self.lane_csv.writerow(['t', 'config', 'topic', 'stamp', 'centerline_valid', 'path_ready', 'points',
-                                'far_x_m', 'y_at_0.5m', 'y_at_1.0m'])
+                                'far_x_m', 'y_at_0.5m', 'y_at_1.0m', 'left_y_at_0.5m', 'right_y_at_0.5m'])
 
     def lane(self, key, m):
         t = now()
         ready, path = lane_path(m)
         y05, y10 = (y_at(path, .5), y_at(path, 1.)) if ready else (None, None)
         far = max(x for x, _ in path) if path else None
+        left = boundary_y(m, getattr(m, 'left_points', ()), .5)
+        right = boundary_y(m, getattr(m, 'right_points', ()), .5)
         with self.lock:
-            self.lanes[key].append((t, ready, y05, y10, far, m.header.stamp.sec + m.header.stamp.nanosec * 1e-9))
+            self.lanes[key].append((t, ready, y05, y10, far, m.header.stamp.sec + m.header.stamp.nanosec * 1e-9,
+                                    left, right))
             self.lane_csv.writerow(['%.4f' % t, self.config, key, '%d.%09d' % (m.header.stamp.sec, m.header.stamp.nanosec),
-                                    int(m.centerline_valid), int(ready), len(m.centerline_points), r3(far), r3(y05), r3(y10)])
+                                    int(m.centerline_valid), int(ready), len(m.centerline_points), r3(far), r3(y05), r3(y10),
+                                    r3(left), r3(right)])
 
     def event(self, kind, detail):
         with self.lock:
@@ -657,7 +675,7 @@ def analyze_phase(rec, trial):
         gpu_in = [g for g in window(rec.gpu, a, b) if g[1] is not None]
         gpu_out = [g for g in window(rec.gpu, t_out + 1, t_next) if g[1] is not None]
     rgb_times = [r[0] for r in rgb_in]
-    d05, d10 = [], []
+    d05, d10, dl, dr = [], [], [], []
     for t, ready, y05, y10, *_ in ir:   # 수신 시각이 가장 가까운 RGB (50 ms 안)와 비교: IR - RGB (+ = IR이 왼쪽)
         if not ready:
             continue
@@ -670,6 +688,11 @@ def analyze_phase(rec, trial):
             d05.append(y05 - r[2])
         if y10 is not None and r[3] is not None:
             d10.append(y10 - r[3])
+        own = ir[[x[0] for x in ir].index(t)]
+        if own[6] is not None and r[6] is not None:
+            dl.append(own[6] - r[6])
+        if own[7] is not None and r[7] is not None:
+            dr.append(own[7] - r[7])
     ratio = lambda rows: round(sum(1 for r in rows if r[1]) / len(rows), 2) if rows else None   # noqa: E731
     mean = lambda vs: round(statistics.mean(vs), 1) if vs else None   # noqa: E731
     return {
@@ -679,7 +702,9 @@ def analyze_phase(rec, trial):
         'outside_rgb_loss_pct': frame_loss(rgb_out)[0], 'outside_rgb_recv_p90_ms': frame_loss(rgb_out)[1],
         'ir_minus_rgb_y05_cm': rnd(statistics.median(d05) * 100 if d05 else None),
         'ir_minus_rgb_y10_cm': rnd(statistics.median(d10) * 100 if d10 else None),
-        'offset_pairs': len(d10),
+        'offset_pairs': len(d10), 'offset_pairs_05': len(d05),
+        'ir_minus_rgb_left05_cm': rnd(statistics.median(dl) * 100 if dl else None),
+        'ir_minus_rgb_right05_cm': rnd(statistics.median(dr) * 100 if dr else None),
         'gpu_inside_pct': mean([g[1] for g in gpu_in]), 'gpu_outside_pct': mean([g[1] for g in gpu_out]),
         'cpu_inside_pct': mean([g[2] for g in gpu_in if g[2] is not None]),
     }
@@ -797,8 +822,11 @@ def summarize(rows, options, sweep=(), profile=None, steady=()):
             med(group, 'outside_rgb_loss_pct'), med(group, 'outside_rgb_recv_p90_ms')))
         lines.append('  GPU(GR3D): 안 %s%% / 밖 %s%%   CPU 평균(안) %s%%' % (
             med(group, 'gpu_inside_pct'), med(group, 'gpu_outside_pct'), med(group, 'cpu_inside_pct')))
-        lines.append('  IR-RGB 중앙선 좌우 차이: 0.5 m %s cm / 1.0 m %s cm (짝 %s개)' % (
-            med(group, 'ir_minus_rgb_y05_cm'), med(group, 'ir_minus_rgb_y10_cm'), sum(r['offset_pairs'] for r in group)))
+        lines.append('  IR-RGB 중앙선 좌우 차이: 0.5 m %s cm (짝 %s개) / 1.0 m %s cm (짝 %s개)' % (
+            med(group, 'ir_minus_rgb_y05_cm'), sum(r['offset_pairs_05'] for r in group),
+            med(group, 'ir_minus_rgb_y10_cm'), sum(r['offset_pairs'] for r in group)))
+        lines.append('  IR-RGB 경계 차이 (0.5 m): 왼쪽 %s cm / 오른쪽 %s cm  (둘이 같으면 카메라 보정, 다르면 차선 인식 차이)' % (
+            med(group, 'ir_minus_rgb_left05_cm'), med(group, 'ir_minus_rgb_right05_cm')))
         ir_valid = med(group, 'inside_ir_valid')
         if ir_valid != '-' and ir_valid < .5:
             lines.append('  ! IR 유효율이 낮음: 컬러 차선이 IR에 잘 안 보이는 환경. valid handover 결과는 대기 상한(0.5 s) 영향을 받음')
