@@ -18,9 +18,6 @@ struct IrBevConfig
   double camera_roll_deg{0.0};
   double camera_pitch_down_deg{14.0};
   double camera_yaw_deg{0.0};
-  // 투영한 IR 바닥 화면을 IR 카메라 위치를 중심으로 수직축 회전 (+ = 왼쪽/반시계, 도).
-  // 공유 모드는 RGB 장착 자세를 그대로 쓰므로 CAM_A↔CAM_B 보정 오차를 여기서 맞춘다.
-  double view_yaw_offset_deg{0.0};
   double x_min_m{0.0};
   double x_max_m{3.0};
   double y_min_m{-0.6};

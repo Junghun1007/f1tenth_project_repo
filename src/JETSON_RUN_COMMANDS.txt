@@ -192,9 +192,8 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true corner_pla
 터널 전환 기본값 (tunnel_enabled:=true일 때, 실측 2026-11-29 tunnel_switch_probe 기준):
   tunnel_valid_handover:=true     TCN 전환 후 새 차선이 유효할 때까지 기존 차선 유지 (false = 즉시 전환)
   tunnel_inside_rgb_fps:=15       터널 안 RGB 차선 처리 FPS (0~30, IR 30 FPS 유지 확인)
-  tunnel_ir_yaw_offset_deg:=-1.2  IR BEV yaw 보정 (도, + = 왼쪽). 0 = 보정 끔
   tunnel_prearm:=off              입구 사전 준비 (entry/both, 실험)
-전환 로그만 보기: ros2 topic echo /rosout --field msg | grep -E "Tunnel transition|Tunnel handover|IR BEV yaw|INSIDE RGB BEV"
+전환 로그만 보기: ros2 topic echo /rosout --field msg | grep -E "Tunnel transition|Tunnel handover|INSIDE RGB BEV"
 전환 측정 도구(일회용): ./tools/tunnel_switch_probe/run.sh
 오프라인 비교 웹뷰: src/auto_control/tools/lane_path_lab/README_KO.md
 

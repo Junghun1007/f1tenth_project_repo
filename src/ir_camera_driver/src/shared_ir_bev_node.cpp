@@ -28,11 +28,6 @@ public:
       validation_ ? "standalone validation; stamp=BEV publication" : "guarded; stamp=camera capture");
     standby_=declare_parameter<double>("standby_fps",0.0);
     active_=declare_parameter<double>("active_fps",30.0);
-    view_yaw_offset_deg_=declare_parameter<double>("view_yaw_offset_deg",0.0);
-    if (!std::isfinite(view_yaw_offset_deg_) || std::abs(view_yaw_offset_deg_)>10.0) {
-      throw std::invalid_argument("view_yaw_offset_deg must be within +/-10 deg");
-    }
-    RCLCPP_INFO(get_logger(),"IR BEV yaw offset %.2f deg (+ = left)",view_yaw_offset_deg_);
     if (!std::isfinite(standby_) || !std::isfinite(active_) ||
       standby_<0 || active_<=0 || standby_>active_ || active_>30) {
       throw std::invalid_argument("IR rates require 0 <= standby <= active <= 30");
@@ -107,9 +102,7 @@ private:
           std::abs(reference->meter_per_pixel-.01)>1e-8) {
           throw std::runtime_error("IR model requires shared 120x300 / 1cm / front-axle geometry");
         }
-        IrBevConfig projector_config;
-        projector_config.view_yaw_offset_deg=view_yaw_offset_deg_;
-        projector_=std::make_unique<IrBevProjector>(projector_config);
+        projector_=std::make_unique<IrBevProjector>(IrBevConfig{});
         const auto & k=frame->intrinsics;
         projector_->configure(k[0],k[1],k[2],k[3],frame->mono.cols,frame->mono.rows,
           frame->rgb_from_view,frame->view_center_rgb_m,frame->distortion);
@@ -160,7 +153,6 @@ private:
   std::uint64_t output_count_{0};
   std::string wait_reason_{"waiting_camera_frame"};
   std::unique_ptr<IrBevProjector> projector_;
-  double view_yaw_offset_deg_{0.0};
   cv::Size projector_input_size_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr publisher_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr bgr_publisher_;

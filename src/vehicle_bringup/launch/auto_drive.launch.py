@@ -534,8 +534,6 @@ def generate_launch_description():
         # 실험 기능 (실행 인자로만 켬, YAML·웹 파라미터 없음). 기본 off = TCN 판정 즉시 전환
         DeclareLaunchArgument("tunnel_inside_rgb_fps", default_value="15.0",
                               description="터널 안 RGB 차선(BEV) 처리 상한 FPS (0~30, 기본 15; 실측 IR 30 FPS·GPU 여유 유지)"),
-        DeclareLaunchArgument("tunnel_ir_yaw_offset_deg", default_value="-1.2",
-                              description="IR BEV yaw 보정 (도, + = 왼쪽). 기본 -1.2 = 실측 IR 중앙선이 RGB보다 왼쪽으로 1.2° 돌아감"),
         DeclareLaunchArgument("tunnel_prearm", default_value="off",
                               description="off | entry | both: TCN 점수가 tunnel_prearm_score를 넘으면 선택 전 IR(진입)·RGB 노출 복원(탈출)을 미리 켬"),
         DeclareLaunchArgument("tunnel_prearm_score", default_value="0.3",

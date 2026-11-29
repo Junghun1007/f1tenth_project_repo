@@ -1,7 +1,6 @@
 """Optional integration used only by vehicle_bringup tunnel_enabled:=true."""
 import hashlib
 import json
-import math
 from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
@@ -118,15 +117,10 @@ def integrated_nodes(rgb_detector, controller, context):
         bev_x_max_m=float(context.launch_configurations.get('ml_bev_x_max_m', 3.)),
         bev_y_max_m=float(context.launch_configurations.get('ml_bev_y_max_m', .6)),
         bev_meter_per_pixel=float(context.launch_configurations.get('ml_bev_meter_per_pixel', .01)))
-    ir_yaw = float(context.launch_configurations.get('tunnel_ir_yaw_offset_deg', -1.2))
-    if not (math.isfinite(ir_yaw) and abs(ir_yaw) <= 10):
-        raise ValueError('tunnel_ir_yaw_offset_deg must be within +/-10 deg')
     components = [
-        # view_yaw_offset_deg: IR BEV를 IR 카메라 중심으로 수직축 회전 (+ = 왼쪽). 기본 -1.2 = 실측 IR이 RGB보다 왼쪽으로 1.2° 돌아감
         ComposableNode(package='ir_camera_driver', plugin='ir_camera_driver::SharedIrBevNode',
                        name='shared_ir_bev', parameters=[{'validation_mode': validation, 'standby_fps': 0.0, 'active_fps': 30.0,
-                                                          'model_input_topic': ir['input_topic'],
-                                                          'view_yaw_offset_deg': ir_yaw}]),
+                                                          'model_input_topic': ir['input_topic']}]),
         ComposableNode(package='line_detactor', plugin='line_detactor::LineDetactorNode',
                        name='ir_line_detactor', parameters=[ir],
                        extra_arguments=[{'use_intra_process_comms': True}]),
