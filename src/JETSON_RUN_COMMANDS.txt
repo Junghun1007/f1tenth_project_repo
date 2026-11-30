@@ -196,6 +196,10 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true corner_pla
 전환 로그만 보기: ros2 topic echo /rosout --field msg | grep -E "Tunnel transition|Tunnel handover|INSIDE RGB BEV"
 전환 측정 도구(일회용): ./tools/tunnel_switch_probe/run.sh
 
+신호등 정지 분석: 웹 [녹화 시작] → 빨간불+정지선에서 몇 번 정지·출발 → [녹화 종료] 후
+  python3 src/auto_control/tools/analyze_stops.py ~/auto_control_data/manual/<녹화 폴더>   (경로는 녹화 종료 메시지에 나옴)
+  → 정지별 정지선 인식 거리·duty 감속·굴러감 감속·비상 제동·정차 위치·초록불→출발 시간과 설정 추천 (control.csv 사용)
+
 ERPM 경로 (기본 erpm_source:=uart = 기존 vesc_bridge UART + Python vehicle_dynamics):
   erpm_source:=can                VESC CAN 상태 메시지를 C++로 직접 읽음 (vesc_can_odometry). CAN이 0.2 s 끊기면 UART로 자동 전환
   can_backend:=slcan              CANable 2 (/dev/ttyACM0, 기본) | socketcan (can0)

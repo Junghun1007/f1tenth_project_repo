@@ -264,11 +264,11 @@ void register_params(ParamRegistry & r) {
   t("신호등·정지선", "traffic.red_memory_m", "빨간불을 본 뒤 정지선을 찾으며 달리는 거리", "m", 0.5, 20, 4.0);
   t("신호등·정지선", "traffic.max_decel_mps2", "통과 판정용 최대 감속도 (비상 제동 포함 실제로 낼 수 있는 값)", "m/s²", 0.2, 5, 1.0);
   t("신호등·정지선", "traffic.pass_tolerance_m", "못 설 거리 판정 여유 (예상 정지 거리 > 정지선 + 이 값이면 통과)", "m", 0, 0.5, 0.05);
-  t("신호등·정지선", "traffic.stop_range_max_m", "허용 정차 범위 (앞범퍼가 정지선 앞 0~이 거리)", "m", 0.05, 1.0, 0.25);
-  t("신호등·정지선", "traffic.stop_margin_m", "목표 정차점 (정지선 앞 이 거리)", "m", 0, 0.5, 0.10);
+  t("신호등·정지선", "traffic.stop_range_max_m", "허용 정차 범위 (앞범퍼가 정지선 앞 0~이 거리)", "m", 0.05, 1.0, 0.30);
+  t("신호등·정지선", "traffic.stop_margin_m", "목표 정차점 (정지선 앞 이 거리)", "m", 0, 0.5, 0.20);
   t("신호등·정지선", "traffic.decel_mps2", "감속 계획 (staged. duty-only는 duty_only 계획 감속도와 작은 쪽)", "m/s²", 0.1, 3, 0.8);
   t("신호등·정지선", "traffic.reapproach_speed_mps", "정차 범위보다 짧게 섰을 때 다시 다가가는 속도", "m/s", 0.05, 1.0, 0.20);
-  t("신호등·정지선", "traffic.state_timeout_sec", "신호 관측 유효 시간", "s", 0.05, 3, 0.30);
+  t("신호등·정지선", "traffic.state_timeout_sec", "신호 관측 유효 시간", "s", 0.05, 3, 0.10);
   t("신호등·정지선", "traffic.line_timeout_sec", "정지선을 못 봐도 추적 유지", "s", 0.05, 3, 0.50);
   t("신호등·정지선", "traffic.line_confirm_frames", "정지선 확인 횟수", "", 1, 10, 3);
   t("신호등·정지선", "traffic.color_min_saturation", "신호 색 판별 최소 채도 (HSV S)", "", 0, 255, 80);

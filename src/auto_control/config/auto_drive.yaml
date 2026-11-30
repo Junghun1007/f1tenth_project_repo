@@ -310,11 +310,11 @@
     # 신호등·정지선 (1030ML auto_control 방식): 빨간불 + 정지선이면 앞범퍼를 정지선 앞 0~stop_range_max에 세우고 초록불에 출발.
     # 신호등이 안 보이면(UNKNOWN) 정지하지 않고, 정지에 들어간 뒤엔 빨간불이 안 보여도 초록불까지 유지
     traffic.enabled: 1.0
-    traffic.stop_range_max_m: 0.25
-    traffic.stop_margin_m: 0.10
+    traffic.stop_range_max_m: 0.30
+    traffic.stop_margin_m: 0.20
     traffic.decel_mps2: 0.8
     traffic.reapproach_speed_mps: 0.20
-    traffic.state_timeout_sec: 0.30
+    traffic.state_timeout_sec: 0.10
     traffic.line_timeout_sec: 0.50
     traffic.line_confirm_frames: 3.0
     traffic.color_min_saturation: 80.0

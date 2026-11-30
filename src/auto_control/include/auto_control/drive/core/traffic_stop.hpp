@@ -23,15 +23,15 @@ TrafficSignal classify_traffic_color(const cv::Mat & bgr, int min_saturation, in
 
 struct TrafficParams {
   bool enabled{true};
-  double state_timeout{0.30};        // RED·GREEN 관측 유효 시간
+  double state_timeout{0.10};        // RED·GREEN 관측 유효 시간
   double line_timeout{0.50};         // 정지선을 못 봐도 추적을 유지하는 시간
   int line_confirm{3};               // 정지선 관측 확인 횟수
   double match_tolerance{0.30};      // 예측(이동 거리 보정)과 관측의 일치 허용
   double current_weight{0.35};       // 새 관측 반영 비율
   double terminal_distance{0.10};    // 앞범퍼→정지선이 이 안이면 근접 추적 (안 보여도 이동 거리로)
   double terminal_timeout{1.50};
-  double stop_range_max{0.25};       // 허용 정차 범위: 앞범퍼가 정지선 앞 0 ~ 이 거리
-  double stop_margin{0.10};          // 목표 정차점: 정지선 앞 이 거리
+  double stop_range_max{0.30};       // 허용 정차 범위: 앞범퍼가 정지선 앞 0 ~ 이 거리
+  double stop_margin{0.20};          // 목표 정차점: 정지선 앞 이 거리
   double front_overhang{0.05};
   double decel{0.8};                 // staged 감속 계획
   double reapproach_speed{0.20};     // 정차 범위보다 짧게 섰을 때 다시 다가가는 속도 상한

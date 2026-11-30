@@ -439,7 +439,9 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       lead_.update(plan_.path_local, vehicles, new_det_, lane_.capture_time, d_lane, speed_);
       new_det_ = false;
       // 신호등 정지: 이번에 새로 들어온 차선 결과의 정지선만 관측으로 (재사용한 lane_은 NaN)
-      traffic_.update(accepted ? lane_.stop_line_m : std::numeric_limits<double>::quiet_NaN(), lane_.capture_time, d_lane, speed_);
+      stop_line_raw_m_ = accepted ? lane_.stop_line_m : std::numeric_limits<double>::quiet_NaN();
+      stop_line_raw_t_ = lane_.capture_time;
+      traffic_.update(stop_line_raw_m_, lane_.capture_time, d_lane, speed_);
     }
     // 계획 자세 → 현재 자세로 옮겨 제어
     const Pose2 now_pose = odom_pose();
@@ -534,6 +536,32 @@ StepOutput ControlLoop::control_step(double now, bool have_path) {
     if (!out.handover_request.empty()) last_request_t_ = now;
   }
   last_out_ = out;
+  if (on_control_record && recording_.load(std::memory_order_relaxed)) {
+    const auto & ts = traffic_.state();
+    ControlRecord r;
+    r.t = now;
+    r.state = state_name(sm_.state());
+    r.phase = cmd.phase;
+    r.speed = speed_;
+    r.raw_speed = measured_speed_;
+    r.target = cmd.target_speed;
+    r.plan_target = path ? plan_target : 0.0;
+    r.cap_plan = plan_.speed_cap;
+    r.cap_lead = s_.lead.enabled ? lead_.state().cap : std::numeric_limits<double>::infinity();
+    r.cap_traffic = ts.cap;
+    r.duty = cmd.duty;
+    r.brake_current = cmd.brake_current;
+    r.brake_mode = cmd.brake_mode;
+    r.publish = out.publish;
+    r.signal = static_cast<int>(ts.signal);
+    r.red_pending = ts.red_pending; r.line_tracked = ts.line_tracked; r.committed = ts.committed;
+    r.holding = ts.holding; r.passing = ts.passing;
+    r.line_m = ts.line_m;
+    r.stop_line_raw_m = stop_line_raw_m_;
+    r.stop_line_raw_t = stop_line_raw_t_;
+    r.odom_distance = odom_distance();
+    on_control_record(r);
+  }
   stats_.record("control", t0, now_sec());
   return out;
 }

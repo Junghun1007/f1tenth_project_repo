@@ -380,6 +380,7 @@ public:
     cb.record_start = [this](const std::string & label) { return record_start(label); };
     cb.record_stop = [this] { return record_stop(); };
     loop_->on_record = [this](const acd::RecordFrame & f) { record_frame(f); };
+    loop_->on_control_record = [this](const acd::ControlRecord & r) { record_control(r); };
     web_ = std::make_unique<acd::WebServer>(declare_parameter<std::string>("web.root", share + "/web"),
                                             declare_parameter<std::string>("web.bind", "0.0.0.0"),
                                             int(declare_parameter<int>("web.port", 8765)), registry_, cb);
@@ -1107,7 +1108,7 @@ private:
       {   // ERPM 통신 방식 (웹 헤더 칩): 설정(uart/can)과 지금 실제로 쓰는 경로, 마지막 수신 뒤 경과 ms
         const double can_age = now - last_can_erpm_rx_.load(), uart_age = now - last_uart_erpm_rx_.load();
         const bool can_mode = static_cast<bool>(erpm_stamped_sub_);
-        const char * active = can_mode && can_age <= can_fallback_sec_ ? "CAN" : uart_age <= 0.5 ? (can_mode ? "UART_FALLBACK" : "UART") : "NONE";
+        const char * active = erpm_active(now);
         x << ",\"erpm\":{\"mode\":\"" << (can_mode ? "can" : "uart") << "\",\"active\":\"" << active << "\"";
         if (can_mode && can_age < 1e6) x << ",\"can_age_ms\":" << std::lround(can_age * 1000.0);
         if (uart_age < 1e6) x << ",\"uart_age_ms\":" << std::lround(uart_age * 1000.0);
@@ -1178,6 +1179,13 @@ private:
       rec_frames_ = 0;
       param_log_ = std::make_unique<std::ofstream>(dir + "/param_changes.csv");
       *param_log_ << "t,node,name,old,new\n";
+      // 제어 주기마다: 종방향 명령·속도 상한·신호등·정지선 (tools/analyze_stops.py)
+      control_log_ = std::make_unique<std::ofstream>(dir + "/control.csv");
+      *control_log_ << std::setprecision(10)
+                    << "t,state,phase,speed,raw_speed,target,plan_target,cap_plan,cap_lead,cap_traffic,duty,brake_current,"
+                       "brake_mode,publish,signal,red_pending,line_tracked,committed,holding,passing,line_m,"
+                       "stop_line_raw_m,stop_line_raw_t,odom_distance,erpm_source\n";
+      control_rows_ = 0;
       loop_->set_recording(true);
     }
     double camera_x = 0;
@@ -1208,6 +1216,7 @@ private:
       rec_->flush();
       rec_.reset();
       param_log_.reset();
+      if (control_log_) { control_log_->flush(); control_log_.reset(); }
       dir = rec_dir_;
       frames = rec_frames_;
       rec_last_ = dir;
@@ -1236,6 +1245,29 @@ private:
     put_pts(o, f.cones_world, 60); o << ',';
     put_pts(o, f.center, 40); o << '\n';
     if (++rec_frames_ % 30 == 0) o.flush();
+  }
+
+  void record_control(const acd::ControlRecord & r) {
+    const char * source = erpm_active(acd::now_sec());   // 락 밖 원자값만 읽음
+    std::lock_guard<std::mutex> l(rec_m_);
+    if (!control_log_) return;
+    auto & o = *control_log_;
+    const auto num = [&o](double v) { if (std::isfinite(v)) o << v; o << ','; };   // NaN·inf는 빈칸
+    o << r.t << ',' << r.state << ',' << r.phase << ',';
+    num(r.speed); num(r.raw_speed); num(r.target); num(r.plan_target); num(r.cap_plan); num(r.cap_lead); num(r.cap_traffic);
+    num(r.duty); num(r.brake_current);
+    o << int(r.brake_mode) << ',' << int(r.publish) << ',' << r.signal << ',' << int(r.red_pending) << ',' << int(r.line_tracked) << ','
+      << int(r.committed) << ',' << int(r.holding) << ',' << int(r.passing) << ',';
+    num(r.line_m); num(r.stop_line_raw_m); num(r.stop_line_raw_t); num(r.odom_distance);
+    o << source << '\n';
+    if (++control_rows_ % 100 == 0) o.flush();
+  }
+
+  // 지금 오도메트리에 들어가는 ERPM 경로 (웹 칩·control.csv 공용)
+  const char * erpm_active(double now) const {
+    const double can_age = now - last_can_erpm_rx_.load(), uart_age = now - last_uart_erpm_rx_.load();
+    const bool can_mode = static_cast<bool>(erpm_stamped_sub_);
+    return can_mode && can_age <= can_fallback_sec_ ? "CAN" : uart_age <= 0.5 ? (can_mode ? "UART_FALLBACK" : "UART") : "NONE";
   }
 
   void log_param_change(const std::string & node, const std::string & name, const std::string & old_value, const std::string & new_value) {
@@ -1365,6 +1397,8 @@ private:
   // 기록
   std::mutex rec_m_;
   std::unique_ptr<std::ofstream> rec_;
+  std::unique_ptr<std::ofstream> control_log_;   // rec_m_ 로 보호
+  std::uint64_t control_rows_{0};
   std::unique_ptr<std::ofstream> param_log_;   // 녹화 중 파라미터 변경 (rec_m_)
   rclcpp::Subscription<rcl_interfaces::msg::ParameterEvent>::SharedPtr param_events_sub_;
   std::string rec_dir_, rec_last_;

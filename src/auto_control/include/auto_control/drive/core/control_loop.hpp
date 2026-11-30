@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -75,6 +76,22 @@ struct RecordFrame {
   std::vector<Vec2> cones_world;       // 계획에 쓴 콘 (odom 좌표)
 };
 
+// 녹화 중 제어 주기마다 한 줄 (control.csv): 종방향 명령·속도 상한·신호등·정지선 상태 (감속도·정차 위치 분석용)
+struct ControlRecord {
+  double t{0};                          // 제어 시각 (steady)
+  std::string state, phase;             // 주행 상태, 종방향 단계 (duty_only_decelerate / _coast / _emergency_brake ...)
+  double speed{0}, raw_speed{0};        // 필터 속도, ERPM 원속도 (m/s)
+  double target{0}, plan_target{0};     // 실제 목표 속도, 곡률 계획 속도
+  double cap_plan{0}, cap_lead{0}, cap_traffic{0};   // 속도 상한 (inf = 없음)
+  double duty{0}, brake_current{0};
+  bool brake_mode{false}, publish{false};
+  int signal{0};                        // 0 없음 1 빨강 2 초록 (유효 시간 안)
+  bool red_pending{false}, line_tracked{false}, committed{false}, holding{false}, passing{false};
+  double line_m{0};                     // 추적 중인 앞범퍼 → 정지선 (NaN = 없음)
+  double stop_line_raw_m{0}, stop_line_raw_t{0};   // 마지막 차선 프레임의 정지선 관측 (앞차축 기준, NaN = 없음)
+  double odom_distance{0};              // 바퀴 누적 거리
+};
+
 class ControlLoop {
 public:
   ControlLoop(DriveMode mode, const RuntimeConfig & rc);
@@ -126,6 +143,8 @@ public:
   // (녹화하지 않을 때 매 프레임 차선·경로·콘 벡터를 복사하지 않게)
   std::function<void(const RecordFrame &)> on_record;
   void set_recording(bool on) { recording_.store(on, std::memory_order_relaxed); }
+  // 녹화 중 제어 주기마다 (제어 스레드, 주 락을 잡은 채로 호출: 파일 쓰기만 할 것)
+  std::function<void(const ControlRecord &)> on_control_record;
   double gyro_bias() const { return gyro_bias_.load(std::memory_order_relaxed); }
 
 private:
@@ -194,6 +213,7 @@ private:
   Pose2 plan_pose_;
   std::vector<Vec2> control_path_;
   double target_{0}, cte_{0};
+  double stop_line_raw_m_{std::numeric_limits<double>::quiet_NaN()}, stop_line_raw_t_{0};
   StepOutput last_out_;
   std::uint64_t dropped_{0};
 };

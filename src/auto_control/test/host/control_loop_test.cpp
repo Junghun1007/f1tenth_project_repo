@@ -1,6 +1,8 @@
 #include "check.hpp"
 #include "auto_control/drive/core/control_loop.hpp"
 #include <atomic>
+#include <cmath>
+#include <vector>
 #include <chrono>
 #include <thread>
 
@@ -52,6 +54,30 @@ TEST(record_frames_are_built_only_while_recording) {   // 녹화하지 않을 �
   r.loop->set_recording(false);
   for (int k = 0; k < 5; ++k) r.step();
   CHECK(frames == 5);
+}
+
+TEST(control_records_follow_recording_with_traffic_state) {   // control.csv: 녹화 중에만, 제어 주기마다
+  Rig r(DriveMode::Drive);
+  std::vector<ControlRecord> rows;
+  r.loop->on_control_record = [&](const ControlRecord & c) { rows.push_back(c); };
+  for (int i = 0; i < 5; ++i) r.step(0.5);
+  CHECK(rows.empty());
+  r.loop->set_recording(true);
+  for (int i = 0; i < 5; ++i) r.step(0.5);
+  r.loop->tick(r.t + 0.01);
+  CHECK(rows.size() == 6);                              // 차선 5번 + tick 1번
+  if (!rows.empty()) {
+    const auto & c = rows.back();
+    CHECK(!c.state.empty() && !c.phase.empty());
+    CHECK(std::abs(c.raw_speed - 0.5) < 1e-9);
+    CHECK(c.signal == 0 && !c.committed && !c.holding);
+    CHECK(std::isnan(c.stop_line_raw_m) && std::isnan(c.line_m));   // 정지선 없음
+    CHECK(std::isinf(c.cap_traffic));
+    CHECK(c.odom_distance >= 0.0);
+  }
+  r.loop->set_recording(false);
+  r.step(0.5);
+  CHECK(rows.size() == 6);
 }
 
 TEST(detect_mode_never_publishes) {
