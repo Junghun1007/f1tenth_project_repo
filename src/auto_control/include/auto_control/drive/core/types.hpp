@@ -1,6 +1,7 @@
 // Copied from src/cone_drive_test/include/cone_drive_test/core/types.hpp (1113ML) — auto_control로 옮김
 // 공통 타입. 좌표: 앞차축 기준 차량 좌표 x 앞, y 왼쪽 (m), 각도 rad.
 #pragma once
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -34,6 +35,8 @@ struct DetectionFrame {
   double depth_time{-1};    // 위치를 계산한 깊이 영상의 촬영 시각 (없으면 −1). 스테레오가 RGB보다 느려 최대 한 프레임 어긋난다
   bool depth_valid{true};   // 짝이 맞는 깊이가 없으면 false → 위치를 못 구했으므로 "안 보임"으로 세지 않는다
   std::vector<ConeObservation> cones;
+  bool observations_complete{true};
+  std::uint64_t detector_generation{0};
 };
 
 double now_sec();   // steady clock (s)

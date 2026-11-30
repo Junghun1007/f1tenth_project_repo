@@ -195,7 +195,7 @@ std::vector<Vec2> ControlLoop::lane_memory_cones(const Pose2 & pose_lane, std::v
         }
         latest_sl_ = sl;
         latest_det_t_ = det.capture_time;
-        lane_mem_.update(sl, ranges);
+        lane_mem_.update(sl, ranges, det.observations_complete);
       }
     }
   }
@@ -225,7 +225,34 @@ void ControlLoop::on_vesc_connected(bool c, double) { std::lock_guard<std::mutex
 
 void ControlLoop::on_handover_mode(const std::string & mode, double t) { std::lock_guard<std::mutex> l(m_); sm_.on_handover_mode(mode, t); }
 
-void ControlLoop::on_detections(const DetectionFrame & f) { std::lock_guard<std::mutex> l(m_); if (!obstacles_suspended_) pending_det_ = f; }
+void ControlLoop::on_detections(const DetectionFrame & f) {
+  std::lock_guard<std::mutex> l(m_);
+  if (!obstacles_suspended_ && f.detector_generation == detector_generation_) pending_det_ = f;
+}
+
+bool ControlLoop::detector_switch_allowed_locked() const {
+  const auto state = sm_.state();
+  return (state == DriveState::Ready || state == DriveState::Manual) &&
+    sm_.safety_mode() == "MANUAL" && sm_.is_standstill(measured_speed_) && sm_.is_standstill(speed_);
+}
+
+bool ControlLoop::detector_switch_allowed() const {
+  std::lock_guard<std::mutex> l(m_);
+  return detector_switch_allowed_locked();
+}
+
+bool ControlLoop::activate_detector(std::uint64_t generation, bool require_standstill) {
+  std::lock_guard<std::mutex> l(m_);
+  if (require_standstill && !detector_switch_allowed_locked()) return false;
+  detector_generation_ = generation;
+  pending_det_.reset();
+  last_det_ = {};
+  latest_sl_.clear();
+  new_vehicles_.clear();
+  new_det_ = false;
+  new_det_complete_ = true;
+  return true;
+}
 
 void ControlLoop::set_obstacles_suspended(bool on) {
   std::lock_guard<std::mutex> l(m_);
@@ -312,7 +339,8 @@ void ControlLoop::integrate_detections() {
   const auto cam = rc_.camera;
   const double cone = s_.cone_size_m;
   std::vector<std::uint32_t> ids;
-  memory_.update(*pose, f.capture_time, cones, [cam, cone](const std::vector<Vec2> & centers, const Pose2 & p) {
+  memory_.update(*pose, f.capture_time, cones, [cam, cone, complete = f.observations_complete](const std::vector<Vec2> & centers, const Pose2 & p) {
+    if (!complete) return std::vector<int>{};
     std::vector<Vec2> local;
     local.reserve(centers.size());
     for (const auto & w : centers) local.push_back(to_local(w, p));
@@ -338,9 +366,9 @@ void ControlLoop::integrate_detections() {
   }
 }
 
-void ControlLoop::on_traffic_signal(TrafficSignal signal, double t) {
+void ControlLoop::on_traffic_signal(TrafficSignal signal, double t, std::uint64_t generation) {
   std::lock_guard<std::mutex> l(m_);
-  traffic_.on_signal(signal, t);
+  if (generation == detector_generation_) traffic_.on_signal(signal, t);
 }
 
 void ControlLoop::remember_vehicles(const DetectionFrame & det, std::optional<double> dist) {
@@ -349,6 +377,7 @@ void ControlLoop::remember_vehicles(const DetectionFrame & det, std::optional<do
   for (const auto & c : det.cones) if (c.class_id == 1 || c.class_id == 2) new_vehicles_.push_back(c);
   new_vehicles_dist_ = *dist;
   new_det_ = true;
+  new_det_complete_ = det.observations_complete;
 }
 
 StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSource source) {
@@ -436,7 +465,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
         const double shift = d_lane - new_vehicles_dist_;
         for (auto v : new_vehicles_) { v.center.x -= shift; v.front.x -= shift; vehicles.push_back(v); }
       }
-      lead_.update(plan_.path_local, vehicles, new_det_, lane_.capture_time, d_lane, speed_);
+      lead_.update(plan_.path_local, vehicles, new_det_, lane_.capture_time, d_lane, speed_, new_det_complete_);
       new_det_ = false;
       // 신호등 정지: 이번에 새로 들어온 차선 결과의 정지선만 관측으로 (재사용한 lane_은 NaN)
       stop_line_raw_m_ = accepted ? lane_.stop_line_m : std::numeric_limits<double>::quiet_NaN();

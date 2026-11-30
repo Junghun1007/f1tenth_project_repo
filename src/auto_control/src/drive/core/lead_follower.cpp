@@ -56,7 +56,7 @@ double LeadFollower::cap_for(double gap, double v_lead, double v_ego) {
 }
 
 const LeadState & LeadFollower::update(const std::vector<Vec2> & path, const std::vector<ConeObservation> & vehicles, bool new_det,
-                                       double t, double dist, double v_ego) {
+                                       double t, double dist, double v_ego, bool complete) {
   if (!p_.enabled) { reset(); return s_; }
   s_.seen = false;
   if (new_det) {
@@ -65,6 +65,9 @@ const LeadState & LeadFollower::update(const std::vector<Vec2> & path, const std
       const double gv = lead_gap_along_path(path, v, p_);
       if (gv >= 0 && (g < 0 || gv < g)) g = gv;
     }
+    const double predicted_gap = meas_gap_ - (dist - meas_dist_) + s_.lead_speed * (t - meas_t_);
+    // A farther observation cannot replace a nearer lead in a partial frame.
+    if (!complete && s_.active && g > predicted_gap) g = -1;
     if (g >= 0) {
       if (s_.active && have_meas_ && t - meas_t_ > 0.01 && std::abs(g - (meas_gap_ - (dist - meas_dist_))) < 0.5) {
         const double dt = t - meas_t_;
@@ -78,17 +81,16 @@ const LeadState & LeadFollower::update(const std::vector<Vec2> & path, const std
       s_.seen = true;
       s_.gap = g;
       meas_gap_ = g; meas_t_ = t; meas_dist_ = dist; have_meas_ = true;
-    } else if (s_.active) {
-      const double pred = meas_gap_ - (dist - meas_dist_) + s_.lead_speed * (t - meas_t_);
+    } else if (s_.active && complete) {
       if (!vehicles.empty()) {
         reset();                                   // 차량은 보이는데 경로 밖 → 비켜났음
-      } else if (pred <= p_.hold_near) {
+      } else if (predicted_gap <= p_.hold_near) {
         s_.lead_speed = 0.0;                       // 가까이서 놓침: 놓친 동안(lost_timeout까지)은 서 있다고 가정 (meas_t_는 그대로)
       }
     }
   }
   // 앞차가 lost_timeout 넘게 안 보이면 크루즈 종료 → 정상 주행 (검출이 아예 안 들어와도 같음)
-  if (s_.active && !s_.seen && t - meas_t_ > p_.lost_timeout) reset();
+  if (complete && s_.active && !s_.seen && t - meas_t_ > p_.lost_timeout) reset();
   if (s_.active) {
     s_.gap = std::max(0.0, meas_gap_ - (dist - meas_dist_) + s_.lead_speed * (t - meas_t_));
     s_.cap = cap_for(s_.gap, s_.lead_speed, v_ego);

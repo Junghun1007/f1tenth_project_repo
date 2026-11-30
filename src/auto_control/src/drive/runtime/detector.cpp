@@ -1,12 +1,15 @@
 // cone_drive_test/src/runtime/perception.cpp의 DetectWorker를 auto_control 입력(직접 전달 NV12, CAM_A 정렬 깊이)에 맞춤
 #include "auto_control/drive/runtime/detector.hpp"
 #include "auto_control/drive/core/rate_gate.hpp"
+#include "auto_control/drive/core/segmentation.hpp"
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <stdexcept>
 
 namespace auto_control::drive {
 
@@ -25,6 +28,17 @@ bool bottom_visible(const Detection & d, const std::vector<Detection> & all) {
   }
   return true;
 }
+
+Footprint footprint_for(int class_id, const Settings & s) {
+  if (class_id == 0) return {s.cone_size_m, s.cone_size_m};
+  if (class_id == 1) return {.60, .36};
+  return {.50, .30};
+}
+
+cv::Point2d depth_to_rgb(cv::Point pixel, const DepthImage & depth, const RgbIntrinsics & rgb) {
+  return {(pixel.x + .5 - depth.cx) / depth.fx * rgb.fx + rgb.cx,
+          (pixel.y + .5 - depth.cy) / depth.fy * rgb.fy + rgb.cy};
+}
 }  // namespace
 
 cv::Rect2f rgb_box_to_depth(const cv::Rect2f & box, const RgbIntrinsics & rgb, const DepthImage & depth) {
@@ -39,18 +53,47 @@ DetectWorker::DetectWorker(ControlLoop & loop) : ctl_(loop) {}
 
 DetectWorker::~DetectWorker() { stop(); }
 
-void DetectWorker::load_model(const ModelConfig & m, const std::function<void(const std::string &)> & progress) {
+void DetectWorker::load_model(const ModelConfig & m, const std::function<void(const std::string &)> & progress,
+                              bool require_standstill) {
   auto det = std::make_unique<YoloxDetector>(m.yolo_model, m.yolo_backend, m.yolo_engine_cache, m.yolo_precision, 512, 320, 0.0f, 0.65f,
                                              m.workspace_bytes, progress, 100);
   if (progress) progress("시험 추론");
   cv::Mat zeros(320, 512, CV_8UC3, cv::Scalar(114, 114, 114));
   det->detect(zeros);
-  std::lock_guard<std::mutex> l(mutex_);
-  detector_ = std::move(det);
-  detector_->set_thresholds(s_.yolo_thresholds);
+  install_model(std::move(det), nullptr, require_standstill);
 }
 
-bool DetectWorker::ready() const { std::lock_guard<std::mutex> l(mutex_); return detector_ != nullptr; }
+void DetectWorker::load_segmentation(const SegModelConfig & m, std::size_t workspace_bytes,
+                                     const std::function<void(const std::string &)> & progress, bool require_standstill) {
+  const auto path = std::filesystem::canonical(m.path);
+  const auto identity = path.string() + "|" + std::to_string(std::filesystem::file_size(path)) + "|" +
+    std::to_string(std::filesystem::last_write_time(path).time_since_epoch().count());
+  const auto cache = m.engine_cache + "." + std::to_string(std::hash<std::string>{}(identity)) + ".engine";
+  auto seg = std::make_unique<TensorRtYoloxBackend>(path.string(), cache, m.precision,
+    seg_width, seg_height, workspace_bytes, progress, true);
+  if (progress) progress("시험 추론");
+  std::vector<std::uint8_t> nv12(seg_width * seg_height * 3 / 2, 128);
+  std::vector<std::uint16_t> packed(seg_output_values);
+  seg->infer_seg_nv12(nv12.data(), nv12.size(), seg_width, seg_width, seg_height,
+    0, 0, seg_width, seg_height, packed.data(), packed.size());
+  if (std::any_of(packed.begin(), packed.end(), [](std::uint16_t half) { return (half & 0x7c00u) == 0x7c00u; }))
+    throw std::runtime_error("세그멘테이션 시험 추론 결과에 NaN 또는 Inf가 있습니다");
+  install_model(nullptr, std::move(seg), require_standstill);
+}
+
+void DetectWorker::install_model(std::unique_ptr<YoloxDetector> box, std::unique_ptr<TensorRtYoloxBackend> seg,
+                                 bool require_standstill) {
+  std::lock_guard<std::mutex> l(mutex_);
+  if (box) box->set_thresholds(s_.yolo_thresholds);
+  if (!ctl_.activate_detector(detector_generation_ + 1, require_standstill))
+    throw std::runtime_error("차량 정차 상태가 바뀌어 모델 전환을 취소했습니다");
+  ++detector_generation_;
+  detector_.swap(box);
+  segmentation_.swap(seg);
+  signal_score_.store(0.f);
+}
+
+bool DetectWorker::ready() const { std::lock_guard<std::mutex> l(mutex_); return detector_ || segmentation_; }
 
 void DetectWorker::set_settings(const Settings & s) {
   std::lock_guard<std::mutex> l(mutex_);
@@ -127,6 +170,7 @@ void DetectWorker::stop() {
 void DetectWorker::loop_() {
   RateGate gate(40.0);   // 카메라(70 fps)보다 낮은 검출 FPS를 평균으로 맞춤
   auto & stats = ctl_.stats();
+  std::vector<std::uint16_t> packed(seg_output_values);
   double fps_t0 = now_sec();
   int fps_n = 0;
   while (running_) {
@@ -146,7 +190,7 @@ void DetectWorker::loop_() {
     bool mount_ok;
     {
       std::lock_guard<std::mutex> l(mutex_);
-      if (!detector_) continue;
+      if (!detector_ && !segmentation_) continue;
       s = s_; mount = mount_; rgb_k = rgb_k_; mount_ok = mount_ok_;
     }
     gate.set_rate(s.yolo_max_fps);
@@ -158,11 +202,32 @@ void DetectWorker::loop_() {
     const std::uint8_t * data = frame->nv12;
     const std::size_t stride = frame->stride;
     YoloxDetectionResult res;
+    std::vector<SegDetection> masks;
+    SegTransform transform;
+    bool use_seg;
+    std::uint64_t generation;
     {
       std::lock_guard<std::mutex> l(mutex_);
+      generation = detector_generation_;
+      use_seg = segmentation_ != nullptr;
       // 신호등을 켜면 화면 전체를 추론한다. 모델 입력(512×320)은 가로 기준 축소라 축소 비율·연산량은 그대로 (위쪽이 패딩 대신 영상)
       const cv::Rect infer_roi = s.traffic.enabled ? cv::Rect(0, 0, w, h) : roi;
-      if (frame->device && detector_->supports_nv12_input()) {   // GPU 원본 그대로 (업로드 없음)
+      if (use_seg) {
+        if (!frame->device && !data) continue;
+        transform = seg_transform(cv::Rect(0, 0, w, h));
+        const auto timing = frame->device ?
+          segmentation_->infer_seg_nv12_device(frame->device, frame->device_pitch, w, h, packed.data(), packed.size()) :
+          segmentation_->infer_seg_nv12(data, frame->size, stride, w, h, 0, 0, w, h, packed.data(), packed.size());
+        const auto decode_started = now_sec();
+        masks = decode_seg(packed.data(), transform, s.yolo_thresholds, float(s.nms_threshold));
+        res.detections.reserve(masks.size());
+        for (const auto & mask : masks) res.detections.push_back({mask.box, mask.score, mask.class_id});
+        res.timing.input_transfer_nanoseconds = timing.input_transfer_nanoseconds;
+        res.timing.preprocessing_nanoseconds = timing.preprocessing_nanoseconds;
+        res.timing.forward_nanoseconds = timing.execution_nanoseconds;
+        res.timing.output_transfer_nanoseconds = timing.output_transfer_nanoseconds;
+        res.timing.postprocessing_nanoseconds = std::uint64_t((now_sec() - decode_started) * 1e9);
+      } else if (frame->device && detector_->supports_nv12_input()) {   // GPU 원본 그대로 (업로드 없음)
         res = detector_->detect_nv12_device(frame->device, frame->device_pitch, w, h, infer_roi);
       } else if (!data) {
         continue;   // 호스트 영상도 없음 (CPU 백엔드인데 GPU 프레임만 옴)
@@ -178,6 +243,7 @@ void DetectWorker::loop_() {
     ++fps_n;
     // 콘·차량은 하단 ROI 안(박스 아래 끝 기준)만, 신호등은 점수가 가장 높은 것 하나의 색을 본다
     std::vector<Detection> obstacles;
+    std::vector<std::size_t> mask_indices;
     const Detection * light = nullptr;
     for (const auto & det : res.detections) {
       if (det.class_id == 3) {   // 내 신호등: 크고(가깝고) 화면 가로 가운데에 가까운 것
@@ -188,7 +254,10 @@ void DetectWorker::loop_() {
         if (!light || weight(det) > weight(*light)) light = &det;
         continue;
       }
-      if (det.box.y + det.box.height > roi.y) obstacles.push_back(det);
+      if (det.box.y + det.box.height > roi.y) {
+        obstacles.push_back(det);
+        if (use_seg) mask_indices.push_back(std::size_t(&det - res.detections.data()));
+      }
     }
     if (s.traffic.enabled) {
       TrafficSignal sig = TrafficSignal::Unknown;
@@ -206,8 +275,9 @@ void DetectWorker::loop_() {
           sig = classify_traffic_color(bgr, s.traffic_min_saturation, s.traffic_min_value);
         }
       }
-      signal_score_ = score;
-      ctl_.on_traffic_signal(sig, frame->t);
+      std::lock_guard<std::mutex> l(mutex_);
+      if (generation == detector_generation_) signal_score_ = score;
+      ctl_.on_traffic_signal(sig, frame->t, generation);
     }
     const double t1 = now_sec();
     stats.record("yolo_pre", t0, t0 + res.timing.preprocessing_nanoseconds * 1e-9);
@@ -215,6 +285,10 @@ void DetectWorker::loop_() {
     stats.record("yolo_post", t0, t0 + res.timing.postprocessing_nanoseconds * 1e-9);
     DetectionFrame out;
     out.capture_time = frame->t;
+    out.detector_generation = generation;
+    const bool preview = data && camera_wanted && camera_wanted() && t0 - last_jpeg_t_ >= 0.1;
+    std::vector<MaskDepthSample> samples;
+    double mask_seconds = 0.0;
     // 스테레오 깊이는 같은 시각 RGB보다 늦게 나온다. 아직 없으면 잠깐(최대 depth_wait) 기다린다.
     // 짝을 못 지은 프레임은 관측으로 치지 않는다 (놓침으로 세지 않음)
     auto depth = nearest_depth(frame->t, depth_sync_s_);
@@ -226,9 +300,10 @@ void DetectWorker::loop_() {
     stats.record("depth_wait", t1, t_loc);   // 깊이 짝을 기다린 시간 (대부분 0, 깊이가 늦으면 최대 depth_wait)
     // 장애물 박스 수 (개/프레임): ms 칸에 개수를 담는다. 박스가 많을수록 위치 계산 연산이 늘어난다
     stats.record("yolo_boxes", t1, t1 + double(obstacles.size()) * 1e-3);
-    out.depth_valid = depth != nullptr && mount_ok;
+    out.depth_valid = depth && mount_ok && depth->fx > 0 && depth->fy > 0;
+    out.observations_complete = out.depth_valid;
     if (!depth && !obstacles.empty()) stats.record("depth_miss", t1, t1);   // 진단: 박스는 있는데 깊이 짝이 없음 (회/s)
-    if (depth && mount_ok) {
+    if (out.depth_valid) {
       const auto & d = *depth;
       if (!geometry_logged_) {   // 위치 계산 실패 진단용: RGB·깊이 내부 파라미터와 박스 변환 한 번 출력
         geometry_logged_ = true;
@@ -240,31 +315,66 @@ void DetectWorker::loop_() {
       const DepthIntrinsics k{d.fx, d.fy, d.cx, d.cy, d.width, d.height};
       const auto * mm = reinterpret_cast<const std::uint16_t *>(d.data);
       const int stride_px = d.stride > 0 ? int(d.stride / 2) : d.width;
-      for (const auto & det : obstacles) {
-        const Footprint fp = det.class_id == 0 ? Footprint{s.cone_size_m, s.cone_size_m}
-                           : det.class_id == 1 ? Footprint{0.60, 0.36} : det.class_id == 2 ? Footprint{0.50, 0.30} : Footprint{};
-        const cv::Rect2f box = rgb_box_to_depth(det.box, rgb_k, d);
-        GroundCheck gc = GroundCheck::Skipped;
-        if (auto o = localize_box(mm, stride_px, k, mount, box, det.class_id, det.score, fp, s.box, bottom_visible(det, obstacles), &gc))
-          out.cones.push_back(*o);
-        else if (gc == GroundCheck::Rejected) stats.record("ground_reject", t1, t1);
-        else {
-          stats.record("loc_fail", t1, t1);   // 진단: 깊이는 있는데 박스 안 유효 점이 모자람
-          if (loc_fail_logged_ < 3) {   // 처음 몇 번은 RGB 박스 → 깊이 박스를 남긴다
-            ++loc_fail_logged_;
-            std::fprintf(stderr, "[auto_drive detector] localize failed: class=%d rgb box=(%.0f,%.0f %.0fx%.0f) -> depth box=(%.0f,%.0f %.0fx%.0f)\n",
-                         det.class_id, det.box.x, det.box.y, det.box.width, det.box.height, box.x, box.y, box.width, box.height);
+      if (use_seg) {
+        const auto * prototypes = packed.data() + seg_prediction_values;
+        std::vector<MaskDepthTarget> targets;
+        targets.reserve(obstacles.size());
+        for (std::size_t i = 0; i < obstacles.size(); ++i) {
+          const auto & det = obstacles[i];
+          const auto * mask = &masks[mask_indices[i]];
+          targets.push_back({rgb_box_to_depth(det.box, rgb_k, d), det.class_id, det.score,
+            footprint_for(det.class_id, s), bottom_visible(det, obstacles), [&, mask](int x, int y) {
+              const auto rgb = depth_to_rgb({x, y}, d, rgb_k);
+              return mask_contains(prototypes, *mask, transform.model_pixel(rgb.x, rgb.y));
+            }});
+        }
+        auto localized = localize_masks(mm, stride_px, k, mount, targets, s.box, preview);
+        mask_seconds = localized.mask_ms * 1e-3;
+        for (const auto & obj : localized.objects) {
+          if (obj.observation) {
+            out.cones.push_back(*obj.observation);
+          } else {
+            out.observations_complete = false;
+            const char * failure = obj.status == MaskDepthStatus::BudgetExhausted ? "depth_budget" :
+              obj.status == MaskDepthStatus::GroundRejected ? "ground_reject" : "loc_fail";
+            stats.record(failure, t1, t1);
+          }
+        }
+        samples = std::move(localized.samples);
+        for (auto & sample : samples) {
+          const auto rgb = depth_to_rgb(sample.pixel, d, rgb_k);
+          sample.pixel = {cvFloor(rgb.x), cvFloor(rgb.y)};
+        }
+      } else {
+        for (const auto & det : obstacles) {
+          const Footprint fp = footprint_for(det.class_id, s);
+          const cv::Rect2f box = rgb_box_to_depth(det.box, rgb_k, d);
+          GroundCheck gc = GroundCheck::Skipped;
+          if (auto o = localize_box(mm, stride_px, k, mount, box, det.class_id, det.score, fp, s.box, bottom_visible(det, obstacles), &gc))
+            out.cones.push_back(*o);
+          else if (gc == GroundCheck::Rejected) stats.record("ground_reject", t1, t1);
+          else {
+            stats.record("loc_fail", t1, t1);   // 진단: 깊이는 있는데 박스 안 유효 점이 모자람
+            if (loc_fail_logged_ < 3) {   // 처음 몇 번은 RGB 박스 → 깊이 박스를 남긴다
+              ++loc_fail_logged_;
+              std::fprintf(stderr, "[auto_drive detector] localize failed: class=%d rgb box=(%.0f,%.0f %.0fx%.0f) -> depth box=(%.0f,%.0f %.0fx%.0f)\n",
+                           det.class_id, det.box.x, det.box.y, det.box.width, det.box.height, box.x, box.y, box.width, box.height);
+            }
           }
         }
       }
     }
-    stats.record("box_depth", t_loc, now_sec());   // 박스 안 깊이로 위치 계산 (깊이 대기 제외)
+    if (use_seg) stats.record("mask_post", t_loc, t_loc + mask_seconds);
+    stats.record("box_depth", t_loc + mask_seconds, now_sec());
     stats.record("yolo_total", t0, now_sec());     // 검출 1회 전체 (추론·신호등 색·깊이 대기·위치 계산)
     ctl_.on_detections(out);
-    if (data && camera_wanted && camera_wanted() && t0 - last_jpeg_t_ >= 0.1) {   // 검출 확인용 카메라 보기 (켰을 때만, 10 fps)
+    if (preview) {   // 검출 확인용 카메라 보기 (켰을 때만, 10 fps)
+      std::lock_guard<std::mutex> l(mutex_);
+      if (generation != detector_generation_) continue;
       auto view = std::make_unique<CameraView>();   // 프레임 포인터와 박스만 넘기고 바로 다음 검출로
       view->frame = frame;
       view->detections = res.detections;
+      view->samples = std::move(samples);
       view->roi_y = roi.y;
       {
         std::lock_guard<std::mutex> l(jpeg_m_);
@@ -305,6 +415,12 @@ void DetectWorker::jpeg_loop_() {
       char label[48];
       std::snprintf(label, sizeof(label), "%s %.2f", kClassNames[std::clamp(det.class_id, 0, 3)], det.score);
       cv::putText(small, label, box.tl() + cv::Point2f(0, -3), cv::FONT_HERSHEY_SIMPLEX, 0.4, {255, 255, 255}, 1);
+    }
+    for (const auto & sample : v->samples) {
+      const cv::Point p(cvFloor(sample.pixel.x * sx), cvFloor(sample.pixel.y * sy));
+      const cv::Scalar color = !sample.in_mask ? cv::Scalar(220, 220, 220) :
+        sample.valid_depth ? cv::Scalar(253, 231, 59) : cv::Scalar(42, 175, 253);
+      cv::circle(small, p, 2, color, -1, cv::LINE_AA);
     }
     std::vector<std::uint8_t> jpeg;
     if (cv::imencode(".jpg", small, jpeg, {cv::IMWRITE_JPEG_QUALITY, 70}) && publish_camera_jpeg) publish_camera_jpeg(std::move(jpeg));

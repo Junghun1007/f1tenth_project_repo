@@ -108,7 +108,9 @@ public:
   void on_detections(const DetectionFrame & frame);
   // 터널(IR) 구간 (auto_control): 켜면 콘·차량 기억을 모두 비우고 그동안 검출을 받지 않는다
   void set_obstacles_suspended(bool on);
-  void on_traffic_signal(TrafficSignal signal, double capture_time);   // 신호등 색 (검출 스레드)
+  void on_traffic_signal(TrafficSignal signal, double capture_time, std::uint64_t detector_generation = 0);
+  bool detector_switch_allowed() const;
+  bool activate_detector(std::uint64_t generation, bool require_standstill);
   // 점검
   void set_attitude(const AttitudeInfo & a);
   void set_camera_geometry(const CameraGeometry & g);
@@ -181,7 +183,7 @@ private:
   TrafficStopper traffic_;                   // 신호등 정지
   std::vector<ConeObservation> new_vehicles_;   // 새 깊이 검출의 차량 (촬영 시점 좌표)
   double new_vehicles_dist_{0};                 // 그 촬영 시점 바퀴 누적 거리
-  bool new_det_{false};
+  bool new_det_{false}, new_det_complete_{true};
   AvoidancePlanner planner_;
   Odometry odom_;
   LongitudinalController lon_;
@@ -203,6 +205,8 @@ private:
   std::atomic<double> gyro_bias_{0.0}, last_erpm_atomic_{-1e9}, last_yaw_rate_{0.0};
   bool gyro_bias_init_{false};
   std::optional<DetectionFrame> pending_det_;
+  std::uint64_t detector_generation_{0};
+  bool detector_switch_allowed_locked() const;
   DetectionFrame last_det_;
   LaneObservation lane_;
   LaneSource lane_source_{LaneSource::RGB};

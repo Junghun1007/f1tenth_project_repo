@@ -34,6 +34,7 @@ let cameraResetPending = false;
 let connected = false;
 let params = [];
 let edits = {};
+let paramsApplying = false;
 let group = "obstacle";
 let clientId = "";
 try { clientId = localStorage.getItem("cdt_client") || ""; } catch (e) { /* 저장소 없음 */ }
@@ -523,11 +524,13 @@ function render() {
   $("cameraExposurePanel").hidden = !f.camera_exposure;
   renderCameraExposure(f.camera_exposure, tunnel.enabled);
   renderTunnelMode(tunnel);
+  renderDetectorParamStatus();
   document.querySelectorAll("#modeSeg button").forEach((b) => {
     b.classList.toggle("on", b.dataset.mode === f.mode);
     b.disabled = !stopped;
   });
   $("btnStart").disabled = forceIrRequest || cameraResetRequest || f.camera_reset_pending ||
+    f.inspection?.models?.[1]?.status === "LOADING" ||
     !(f.mode === "drive" && stopped && Object.values(f.readiness).every(Boolean));
   $("btnStop").disabled = !["DRIVING", "STOPPING"].includes(f.state);
   $("btnRefit").disabled = !["READY", "MANUAL", "DRIVING"].includes(f.state);
@@ -620,11 +623,13 @@ const STAGE_GROUPS = [
     { name: "yolo_infer", label: "YOLO 추론", kind: "work", target: "yolo" },
     { name: "yolo_post", label: "YOLO 후처리", kind: "work", target: "yolo" },
     { name: "depth_wait", label: "깊이 짝 대기", kind: "work", target: "yolo" },
-    { name: "box_depth", label: "박스 위치 계산 (깊이)", kind: "work", target: "yolo" },
+    { name: "mask_post", label: "마스크 후보점 확인", kind: "work", target: "yolo" },
+    { name: "box_depth", label: "장애물 위치 계산 (깊이)", kind: "work", target: "yolo" },
     { name: "yolo_total", label: "검출 1회 전체 (위 단계 합 + 신호등 색)", kind: "work", target: "yolo", noSum: true },
     { name: "yolo_boxes", label: "장애물 박스 (개/프레임)", kind: "boxes" },
     { name: "depth_miss", label: "⚠ 깊이 짝 없음", kind: "count" },
     { name: "loc_fail", label: "⚠ 위치 계산 실패", kind: "count" },
+    { name: "depth_budget", label: "⚠ 마스크 후보점 한도 도달", kind: "count" },
     { name: "ground_reject", label: "⚠ 지면 거리 불일치로 버림", kind: "count" },
   ] },
   { title: "판단 · 제어", rows: [
@@ -740,6 +745,15 @@ function renderTunnelMode(tunnel) {
     ? `현재 실행 중 ${tunnel.validation_mode}` : tunnel?.enabled === false ? "터널 기능 꺼짐" : "실행 상태 확인 중";
 }
 
+function renderDetectorParamStatus() {
+  const status = $("detectorParamStatus");
+  const detector = latest?.inspection?.models?.[1];
+  status.hidden = group !== "obstacle" || !detector;
+  status.textContent = !detector ? "" : detector.status === "LOADING" ?
+    `${detector.name} · 엔진 준비 중 · ${detector.stage || ""}` :
+    `${detector.name} · ${detector.status === "READY" ? (detector.stage === "교체 실패" ? "이전 모델 유지" : "적용 중") : detector.status}`;
+}
+
 function renderParams() {
   const panel = $("plist");
   const previouslyOpen = new Set([...panel.querySelectorAll("details[open]")].map((el) => el.dataset.section));
@@ -793,6 +807,17 @@ function renderParams() {
     inp.classList.toggle("changed", p.name in edits);
     $("pmsg").textContent = Object.keys(edits).length ? `변경 ${Object.keys(edits).length}개 (적용 전)` : "";
   }));
+  const modelChoice = panel.querySelector('[data-name="yolo.model_variant"]');
+  const precisionChoice = panel.querySelector('[data-name="yolo.precision"]');
+  if (modelChoice && precisionChoice) {
+    const updatePrecision = () => { precisionChoice.disabled = paramsApplying || modelChoice.value !== "1"; };
+    modelChoice.addEventListener("input", updatePrecision);
+    updatePrecision();
+  }
+  if (paramsApplying) {
+    panel.querySelectorAll("input, select, button").forEach((input) => { input.disabled = true; });
+  }
+  renderDetectorParamStatus();
   panel.querySelectorAll("[data-lane-preset]").forEach((button) => button.addEventListener("click", () => {
     const prefix = button.dataset.lanePreset + ".";
     for (const [key, value] of Object.entries({
@@ -873,8 +898,16 @@ function bind() {
   }));
   $("btnReset").addEventListener("click", () => { edits = {}; $("pmsg").textContent = ""; renderParams(); });
   $("btnApply").addEventListener("click", async () => {
+    if (paramsApplying || !Object.keys(edits).length) return;
     const changed = params.filter((p) => p.name in edits);
+    paramsApplying = true;
+    ["btnApply", "btnReset", "btnSave"].forEach((id) => { $(id).disabled = true; });
+    $("pmsg").textContent = changed.some((p) => ["yolo.model_variant", "yolo.precision"].includes(p.name)) ?
+      "모델 준비 중 · 첫 엔진 생성에는 수 분이 걸릴 수 있습니다" : "적용 중";
+    renderParams();
     const r = await post("/api/params", { changes: edits });
+    paramsApplying = false;
+    ["btnApply", "btnReset", "btnSave"].forEach((id) => { $(id).disabled = false; });
     let message = "적용됨";
     if (changed.some((p) => !p.live)) message = "변경 저장 대기 · YAML 저장 후 재실행";
     else if (changed.some((p) => p.name.startsWith("tcn."))) {
@@ -882,6 +915,7 @@ function bind() {
     }
     $("pmsg").textContent = r.ok ? message : "거부: " + r.reason;
     if (r.ok) { edits = {}; await loadParams(); }
+    else renderParams();
   });
   $("btnSave").addEventListener("click", async () => {
     if (Object.keys(edits).length) { $("pmsg").textContent = "변경값을 적용한 뒤 저장하세요"; return; }

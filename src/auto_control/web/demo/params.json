@@ -2,6 +2,30 @@
 "params": [
 {
 "group": "obstacle",
+"section": "객체 인식 모델",
+"name": "yolo.model_variant",
+"label": "모델 (정차 중 적용)",
+"unit": "",
+"min": 0,
+"max": 1,
+"value": 0,
+"live": true,
+"options": [{"value": 0, "label": "YOLOX Tiny"}, {"value": 1, "label": "회전 학습 YOLO11n-seg"}]
+},
+{
+"group": "obstacle",
+"section": "객체 인식 모델",
+"name": "yolo.precision",
+"label": "세그멘테이션 정밀도",
+"unit": "",
+"min": 0,
+"max": 2,
+"value": 1,
+"live": true,
+"options": [{"value": 0, "label": "FP32"}, {"value": 1, "label": "FP16"}, {"value": 2, "label": "INT8"}]
+},
+{
+"group": "obstacle",
 "section": "YOLO 검출",
 "name": "yolo.con_threshold",
 "label": "콘 임계값",

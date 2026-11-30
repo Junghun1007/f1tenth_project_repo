@@ -28,7 +28,7 @@ public:
     int input_width,
     int input_height,
     std::size_t workspace_size_bytes,
-    std::function<void(const std::string &)> progress = {});
+    std::function<void(const std::string &)> progress = {}, bool packed_segmentation = false);
   ~TensorRtYoloxBackend();
 
   TensorRtYoloxBackend(const TensorRtYoloxBackend &) = delete;
@@ -65,6 +65,12 @@ public:
     int roi_height,
     float * output,
     std::size_t output_element_count);
+
+  TensorRtInferenceTiming infer_seg_nv12(
+    const std::uint8_t * nv12, std::size_t size, std::size_t stride, int w, int h,
+    int left, int top, int roi_w, int roi_h, std::uint16_t * packed, std::size_t count);
+  TensorRtInferenceTiming infer_seg_nv12_device(
+    const std::uint8_t * nv12, std::size_t pitch, int w, int h, std::uint16_t * packed, std::size_t count);
 
   int output_row_count() const noexcept;
   int output_column_count() const noexcept;

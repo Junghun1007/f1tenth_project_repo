@@ -117,6 +117,10 @@ void register_params(ParamRegistry & r) {
   r.add({"tcn.max_image_age_seconds", "tunnel", "RGB TCN", "RGB 프레임 최대 지연", "s", 0, max_tcn_seconds, 0.25});
   r.add({"tunnel.validation_mode", "tunnel", "IR 입력 검증", "터널 검증 모드", "", 0, 1, 1, true,
     {{1, "true · 독립 IR 테스트 기준"}, {0, "false · 노출 적용 확인"}}});
+  r.add({"yolo.model_variant", "obstacle", "객체 인식 모델", "모델 (정차 중 적용)", "", 0, 1, 0, true,
+    {{0, "YOLOX Tiny"}, {1, "회전 학습 YOLO11n-seg"}}});
+  r.add({"yolo.precision", "obstacle", "객체 인식 모델", "세그멘테이션 정밀도", "", 0, 2, 1, true,
+    {{0, "FP32"}, {1, "FP16"}, {2, "INT8"}}});
   o("YOLO 검출", "yolo.con_threshold", "콘 임계값", "", 0, 1, 0.83);
   o("YOLO 검출", "yolo.truck_threshold", "트럭 임계값", "", 0, 1, 0.70);
   o("YOLO 검출", "yolo.sedan_threshold", "세단 임계값", "", 0, 1, 0.70);

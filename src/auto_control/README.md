@@ -104,6 +104,12 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true
   앞범퍼 위치와 정차 허용 구간 막대
 - 단계별 연산(ms/FPS): 차선 지연(촬영→제어)·전처리·추론·형상, YOLO 전처리·추론·후처리, 깊이 정합, 기억+회피 계획, 제어, 웹
 - 파라미터 창 [장애물] [주행] [차선] [신호등]에서 변경을 한 번에 적용하고 YAML로 저장할 수 있다. 다음 실행에서 `drive_params_file:=~/.cache/auto_control/auto_drive_saved.yaml`을 지정하면 저장한 값을 불러온다.
+
+## 객체 인식 모델 선택
+
+정차한 수동 상태에서 **파라미터 설정 → 장애물 → 객체 인식 모델**을 연다. `yolo.model_variant`는 YOLOX Tiny(0, 기본값) 또는 회전 학습 YOLO11n-seg(1)다. 세그멘테이션의 `yolo.precision`은 FP32(0), FP16(1, 기본값), INT8(2) 중 선택한다. 적용하면 Jetson에서 엔진을 준비하고 시험 추론을 한다. 준비 중에는 주행 시작이 잠기며, 교체가 실패하면 현재 모델을 유지한다.
+
+세그멘테이션은 CAM_A에 정렬한 깊이에서 객체당 최대 256개, 프레임당 최대 2,048개 후보를 확인한다. 마스크 안의 유효한 깊이점으로 구한 객체 위치를 기존 콘 기억, 앞차 추종, Frenet 회피에 넘긴다. 카메라 프리뷰에서 회색 점은 마스크 밖 후보, 하늘색 점은 깊이가 있는 마스크 안 후보, 주황색 점은 깊이가 0인 마스크 안 후보다.
 - 실차 없이 화면 보기: `web/index.html?demo&still` (`&scene=red|green|lead|tunnel`, `&cam=1`, `&params=1`)
 
 ## 차선 모델 선택 (`lane.model`)

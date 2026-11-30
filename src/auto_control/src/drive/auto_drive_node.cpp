@@ -202,6 +202,14 @@ public:
     models_.yolo_precision = declare_parameter<std::string>("model.yolo_precision", "fp16");
     models_.yolo_backend = declare_parameter<std::string>("model.yolo_backend", "TENSORRT");   // CPU: 개발 PC 확인용
     models_.yolo_engine_cache = cache + "/yolo_" + models_.yolo_precision + ".engine";
+    const std::array<std::string, 3> seg_precisions{"fp32", "fp16", "int8"};
+    for (std::size_t i = 0; i < seg_models_.size(); ++i) {
+      const auto & precision = seg_precisions[i];
+      seg_models_[i] = {
+        declare_parameter<std::string>("model.seg_" + precision + "_path",
+          share + "/models/yolo11n_seg_rotation." + precision + ".onnx"),
+        cache + "/yolo11n_seg_rotation." + precision, precision};
+    }
     params_save_path_ = declare_parameter<std::string>("params_save_path", cache + "/auto_drive_saved.yaml");
     camera_reset_path_ = declare_parameter<std::string>("camera_reset_path", "");
     camera_reset_vesc_required_ = declare_parameter<bool>("camera_reset_vesc_required", true);
@@ -364,7 +372,7 @@ public:
     cb.stop = [this] { loop_->request_stop("stop button", acd::now_sec()); };
     // Refit: 정지(주행 중이면 먼저 세움) → 실시간 깊이로 카메라 높이·기울기 다시 측정(bev_processor) → BEV·영상 안정화 기준 갱신,
     // 끝나면 콘·차량 기억을 모두 비운다 (실패해도 이전 보정 유지 + 기억 비움)
-    cb.refit = [this] { return loop_->request_refit(acd::now_sec()); };
+    cb.refit = [this] { return request_refit(acd::now_sec()); };
     cb.camera_reset = [this] { return request_camera_reset(); };
     cb.mode = [this](const std::string & m) {
       if (m != "drive" && m != "detect") return acd::Reply{false, "mode must be drive or detect"};
@@ -372,6 +380,8 @@ public:
     };
     cb.params = [this](const std::map<std::string, double> & c) { return apply_tuning(c); };
     cb.params_save = [this] {
+      std::unique_lock<std::mutex> lock(tuning_m_, std::try_to_lock);
+      if (!lock) return acd::Reply{false, "파라미터 적용 중입니다"};
       std::ofstream out(params_save_path_);
       out << registry_.to_yaml("auto_drive");
       return out ? acd::Reply{true, params_save_path_} : acd::Reply{false, "cannot write " + params_save_path_};
@@ -459,8 +469,8 @@ public:
     if (param_dump_thread_.joinable()) param_dump_thread_.join();
     if (depth_thread_.joinable()) depth_thread_.join();
     if (bev_thread_.joinable()) bev_thread_.join();
-    detect_->stop();
     web_->stop();
+    detect_->stop();
   }
 
 private:
@@ -575,12 +585,18 @@ private:
 
   acd::Reply start_drive(double now) {
     std::unique_lock<std::mutex> command(drive_command_m_, std::try_to_lock);
-    if (!command || force_ir_request_pending()) return {false, "터널 전환 요청 처리 중"};
+    if (!command || force_ir_request_pending()) return {false, "다른 주행 요청을 처리 중입니다"};
     if (camera_reset_at_.load() > 0.0) return {false, "카메라 초기화 중입니다"};
     // 전환 안전 정책 제거: 강제 IR 중이어도 IR 차선이 들어왔는지 확인하지 않고 출발한다
     auto result = loop_->request_start(now);
     if (result.first && !recording()) open_cone_log(log_dir_, "");
     return result;
+  }
+
+  acd::Reply request_refit(double now) {
+    std::unique_lock<std::mutex> command(drive_command_m_, std::try_to_lock);
+    if (!command) return {false, "다른 주행 요청을 처리 중입니다"};
+    return loop_->request_refit(now);
   }
 
   acd::Reply request_camera_reset() {
@@ -635,7 +651,7 @@ private:
       RCLCPP_INFO(get_logger(), "joystick A: start -> %s %s", r.first ? "ok" : "refused", r.second.c_str());
     }
     if (rising(joy_refit_button_, joy_refit_was_)) {
-      const auto r = loop_->request_refit(now);
+      const auto r = request_refit(now);
       RCLCPP_INFO(get_logger(), "joystick B: refit -> %s %s", r.first ? "ok" : "refused", r.second.c_str());
     }
   }
@@ -865,17 +881,34 @@ private:
     RCLCPP_INFO(get_logger(), "inspection done: camera attitude PASS, YOLO READY");
   }
 
-  void load_yolo() {
+  std::string detector_name(int variant, std::size_t precision) const {
+    if (variant == 0) return "YOLOX-tiny 512×320 · " + models_.yolo_precision;
+    static constexpr std::array<const char *, 3> labels{"FP32", "FP16", "INT8"};
+    return std::string("회전 학습 YOLO11n-seg 640×320 · ") + labels.at(precision);
+  }
+
+  void load_selected_detector(int variant, std::size_t precision, const std::string & previous = "") {
     const double t0 = acd::now_sec();
-    const std::string name = "YOLOX-tiny 512x320";
+    const auto name = detector_name(variant, precision);
+    const auto progress = [this, t0, name, previous](const std::string & stage) {
+      loop_->set_model_status(1, {previous.empty() ? name : previous, "LOADING",
+        previous.empty() ? stage : name + " · " + stage, "", acd::now_sec() - t0});
+    };
+    if (variant == 0) detect_->load_model(models_, progress, !previous.empty());
+    else detect_->load_segmentation(seg_models_.at(precision), models_.workspace_bytes, progress, !previous.empty());
+    loop_->set_model_status(1, {name, "READY", "ready", "", acd::now_sec() - t0});
+  }
+
+  void load_yolo() {
+    const int variant = int(registry_.get("yolo.model_variant"));
+    const auto precision = std::size_t(registry_.get("yolo.precision"));
     try {
-      detect_->load_model(models_, [&](const std::string & stage) { loop_->set_model_status(1, {name, "LOADING", stage, "", acd::now_sec() - t0}); });
-      loop_->set_model_status(1, {name, "READY", "ready", "", acd::now_sec() - t0});
+      load_selected_detector(variant, precision);
       std::lock_guard<std::mutex> l(status_m_);
       yolo_ready_ = true;
       check_inspection();
     } catch (const std::exception & e) {
-      loop_->set_model_status(1, {name, "FAILED", "", e.what(), acd::now_sec() - t0});
+      loop_->set_model_status(1, {detector_name(variant, precision), "FAILED", "", e.what(), 0});
       loop_->on_inspection_done(false, std::string("YOLO load failed: ") + e.what(), acd::now_sec());
       RCLCPP_ERROR(get_logger(), "YOLO load failed: %s", e.what());
     }
@@ -944,8 +977,34 @@ private:
 
   // ------------------------------------------------------------------ 설정·출력
   acd::Reply apply_tuning(const std::map<std::string, double> & changes) {
-    std::lock_guard<std::mutex> lock(tuning_m_);
+    std::unique_lock<std::mutex> lock(tuning_m_, std::try_to_lock);
+    if (!lock || stopping_) return {false, "다른 파라미터를 적용 중이거나 종료 중입니다"};
     if (camera_reset_at_.load() > 0.0) return {false, "카메라 초기화 중입니다"};
+    const int old_model = int(registry_.get("yolo.model_variant"));
+    const double old_precision = registry_.get("yolo.precision");
+    auto value = [&changes](const char * key, double fallback) {
+      const auto it = changes.find(key);
+      return it == changes.end() ? fallback : it->second;
+    };
+    const double model = value("yolo.model_variant", old_model);
+    const double precision = value("yolo.precision", old_precision);
+    const bool switch_model = model != old_model || (model == 1 && precision != old_precision);
+    std::unique_lock<std::mutex> command(drive_command_m_, std::defer_lock);
+    if (switch_model) {
+      const auto validated = registry_.yaml_with_changes("auto_drive", changes);
+      if (!validated.first) return validated;
+      if (!command.try_lock() || force_ir_request_pending() || !loop_->detector_switch_allowed())
+        return {false, "모델 교체는 수동 상태에서 차량이 정차했을 때 가능합니다"};
+      if (!detect_->ready()) return {false, "현재 객체 검출기가 준비 중입니다"};
+      const auto previous = detector_name(old_model, std::size_t(old_precision));
+      try {
+        load_selected_detector(int(model), std::size_t(precision), previous);
+      } catch (const std::exception & e) {
+        loop_->set_model_status(1, {previous, "READY", "교체 실패", e.what(), 0});
+        RCLCPP_ERROR(get_logger(), "Detector switch failed: %s", e.what());
+        return {false, e.what()};
+      }
+    }
     std::map<std::string, double> before;
     for (const auto & change : changes) if (registry_.has(change.first)) before[change.first] = registry_.get(change.first);
     const auto result = registry_.apply(changes);
@@ -1332,6 +1391,7 @@ private:
   acd::ParamRegistry registry_;
   acd::RuntimeConfig rc_;
   acd::ModelConfig models_;
+  std::array<acd::SegModelConfig, 3> seg_models_;
   double camera_yaw_deg_{0}, fixed_view_zoom_{1.25};
   std::string params_save_path_, lane_model_node_;
   struct LaneModelChoice { std::string rgb_path, rgb_precision, ir_path, ir_precision; };

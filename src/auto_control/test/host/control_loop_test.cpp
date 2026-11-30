@@ -542,3 +542,63 @@ TEST(corner_plan_replaces_rgb_path_only_when_enabled) {   // 코너 경로 계�
   CHECK(st.min_clearance > 0.05);   // 직선 차선: 가운데로 계획
   CHECK(st.path.empty());           // 진단값에는 경로를 남기지 않는다
 }
+
+TEST(partial_mask_depth_does_not_age_cone_memory) {
+  for (double mode : {0.0, 1.0, 2.0}) {
+    Rig r(DriveMode::Detect);
+    CHECK(r.params.apply({{"memory.mode", mode}}).first);
+    r.loop->apply_settings(settings_from(r.params));
+    for (int i = 0; i < 5; ++i) {
+      r.step();
+      DetectionFrame d;
+      d.capture_time = r.t - .01;
+      ConeObservation c;
+      c.center = {1.2, .20};
+      c.front = {1.13, .20};
+      d.cones.push_back(c);
+      r.loop->on_detections(d);
+    }
+    r.step();
+    CHECK(!r.loop->telemetry(true, r.t).memory.empty());
+    for (int i = 0; i < 6; ++i) {
+      DetectionFrame d;
+      d.capture_time = r.t - .01;
+      d.observations_complete = false;
+      if (i == 5) {
+        ConeObservation seen;
+        seen.center = {.7, -.22};
+        seen.front = {.64, -.22};
+        d.cones.push_back(seen);
+      }
+      r.loop->on_detections(d);
+      r.step();
+    }
+    const auto frame = r.loop->telemetry(true, r.t);
+    CHECK(frame.memory.size() == 2 && frame.detections.size() == 1);
+    CHECK_NEAR(frame.detections[0].x, .7, .001);
+  }
+}
+
+TEST(detector_switch_accepts_only_new_generation_after_standstill) {
+  Rig r(DriveMode::Detect);
+  r.step();
+  CHECK(r.loop->activate_detector(1, true));
+  DetectionFrame frame;
+  frame.capture_time = r.t - .01;
+  ConeObservation cone;
+  cone.center = {1.2, .1};
+  cone.front = {1.13, .1};
+  frame.cones.push_back(cone);
+  r.loop->on_detections(frame);
+  r.step();
+  CHECK(r.loop->telemetry(true, r.t).detections.empty());
+
+  frame.capture_time = r.t - .01;
+  frame.detector_generation = 1;
+  r.loop->on_detections(frame);
+  r.step();
+  CHECK(r.loop->telemetry(true, r.t).detections.size() == 1);
+
+  r.step(.4);
+  CHECK(!r.loop->activate_detector(2, true));
+}
