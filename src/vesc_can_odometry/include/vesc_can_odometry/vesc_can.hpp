@@ -29,14 +29,14 @@ struct VescStatus1
 
 constexpr std::uint8_t kCanPacketStatus = 9;
 
-inline std::optional<VescStatus1> decodeStatus1(const CanFrame & frame, std::uint8_t controller_id)
+// 어느 VESC든 STATUS 1이면 그 번호와 함께 돌려준다 (번호 자동 선택용)
+inline std::optional<VescStatus1> decodeAnyStatus1(const CanFrame & frame)
 {
   // VESC 상태 메시지는 확장 식별자만 쓴다 (아래 8비트가 같은 표준 프레임은 거른다)
   if (!frame.extended || frame.dlc < 8) {return std::nullopt;}
   const std::uint32_t arbitration = frame.id & 0x1FFFFFFFU;
-  if ((arbitration & 0xFFU) != controller_id || ((arbitration >> 8) & 0xFFU) != kCanPacketStatus) {
-    return std::nullopt;
-  }
+  if (((arbitration >> 8) & 0xFFU) != kCanPacketStatus) {return std::nullopt;}
+  const auto controller_id = static_cast<std::uint8_t>(arbitration & 0xFFU);
   const auto & d = frame.data;
   const auto erpm = static_cast<std::int32_t>(
     (static_cast<std::uint32_t>(d[0]) << 24) | (static_cast<std::uint32_t>(d[1]) << 16) |
@@ -44,6 +44,13 @@ inline std::optional<VescStatus1> decodeStatus1(const CanFrame & frame, std::uin
   const auto current = static_cast<std::int16_t>((static_cast<std::uint16_t>(d[4]) << 8) | d[5]);
   const auto duty = static_cast<std::int16_t>((static_cast<std::uint16_t>(d[6]) << 8) | d[7]);
   return VescStatus1{controller_id, erpm, current / 10.0, duty / 1000.0};
+}
+
+inline std::optional<VescStatus1> decodeStatus1(const CanFrame & frame, std::uint8_t controller_id)
+{
+  auto status = decodeAnyStatus1(frame);
+  if (!status || status->controller_id != controller_id) {return std::nullopt;}
+  return status;
 }
 
 namespace detail

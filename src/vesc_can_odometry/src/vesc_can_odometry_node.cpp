@@ -9,6 +9,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <set>
 #include <thread>
 
 #include "geometry_msgs/msg/vector3_stamped.hpp"
@@ -36,9 +37,11 @@ public:
     const auto interface = declare_parameter<std::string>("can_interface", "can0");
     const auto device = declare_parameter<std::string>("slcan_channel", "/dev/ttyACM0");
     const int bitrate = static_cast<int>(declare_parameter<int>("slcan_bitrate", 500000));
-    const int controller = static_cast<int>(declare_parameter<int>("can_controller_id", 0));
-    if (controller < 0 || controller > 255) {throw std::invalid_argument("can_controller_id must be 0..255");}
-    controller_id_ = static_cast<std::uint8_t>(controller);
+    // -1 = 자동: 처음 STATUS 1을 보낸 VESC 번호로 고정 (여러 대면 경고)
+    const int controller = static_cast<int>(declare_parameter<int>("can_controller_id", -1));
+    if (controller < -1 || controller > 255) {throw std::invalid_argument("can_controller_id must be -1 (auto) or 0..255");}
+    controller_auto_ = controller < 0;
+    controller_id_.store(controller);
     if (backend_name_ == "socketcan") {
       backend_ = makeSocketCanBackend(interface);
     } else if (backend_name_ == "slcan") {
@@ -77,8 +80,9 @@ public:
       throw std::invalid_argument("status_log_period_sec must be positive");
     }
     status_timer_ = create_wall_timer(std::chrono::duration<double>(status_period), [this]() {logStatus();});
-    RCLCPP_INFO(get_logger(), "VESC CAN odometry: %s, controller %d, gear ratio %.4f, dynamics %s",
-      backend_->describe().c_str(), controller, estimator_.totalGearRatio(), publish_dynamics ? "on" : "off");
+    RCLCPP_INFO(get_logger(), "VESC CAN odometry: %s, controller %s, gear ratio %.4f, dynamics %s",
+      backend_->describe().c_str(), controller_auto_ ? "auto" : std::to_string(controller).c_str(),
+      estimator_.totalGearRatio(), publish_dynamics ? "on" : "off");
     reader_ = std::thread([this]() {readLoop();});
   }
 
@@ -171,8 +175,22 @@ private:
 
   void onFrame(const TimedFrame & timed)
   {
-    const auto status = decodeStatus1(timed.frame, controller_id_);
+    const auto status = decodeAnyStatus1(timed.frame);
     if (!status) {return;}
+    int selected = controller_id_.load();
+    if (selected < 0) {   // 자동: 처음 본 VESC로 고정
+      selected = status->controller_id;
+      controller_id_.store(selected);
+      RCLCPP_INFO(get_logger(), "VESC CAN controller auto-selected: %d (fix it with can_controller_id:=%d)", selected, selected);
+    }
+    if (status->controller_id != selected) {
+      ++other_status_frames_;
+      if (other_controllers_.insert(status->controller_id).second) {
+        RCLCPP_WARN(get_logger(), "VESC CAN: another VESC %d also sends STATUS 1; using %d (choose with can_controller_id:=N)",
+          status->controller_id, selected);
+      }
+      return;
+    }
     ++status_frames_;
     const rclcpp::Time stamp(timed.realtime_ns, RCL_ROS_TIME);
     geometry_msgs::msg::Vector3Stamped erpm;
@@ -219,9 +237,11 @@ private:
     const std::string age = last > 0 ? std::to_string(static_cast<long>((now_ns - last) / 1000000)) + "ms" : "--";
     if (last_log_ns_ > 0) {
       RCLCPP_INFO(get_logger(),
-        "[VESC CAN] %s open=%s frames=%.1fHz status1=%.1fHz erpm=%d age=%s errors(parse/io)=%lu/%lu opens=%lu imu_yaw=%s",
+        "[VESC CAN] %s open=%s frames=%.1fHz vesc=%s status1=%.1fHz other_vesc=%lu erpm=%d age=%s errors(parse/io)=%lu/%lu "
+        "opens=%lu imu_yaw=%s",
         backend_->describe().c_str(), backend_->isOpen() ? "yes" : "no", (frames - last_frames_) / elapsed,
-        (status - last_status_) / elapsed, last_erpm_.load(), age.c_str(),
+        controller_text().c_str(), (status - last_status_) / elapsed,
+        static_cast<unsigned long>(other_status_frames_.load()), last_erpm_.load(), age.c_str(),
         static_cast<unsigned long>(backend_->counters().parse_errors.load()), static_cast<unsigned long>(io_errors_.load()),
         static_cast<unsigned long>(opens_.load()), !acceleration_pub_ ? "off" : yaw_fresh_.load() ? "fresh" : "stale");
     }
@@ -230,10 +250,20 @@ private:
     last_status_ = status;
   }
 
+  std::string controller_text() const
+  {
+    const int id = controller_id_.load();
+    if (id < 0) {return "auto(waiting)";}
+    return std::to_string(id) + (controller_auto_ ? "(auto)" : "");
+  }
+
   SpeedEstimator estimator_;
   std::string backend_name_, frame_id_, imu_yaw_axis_;
   double imu_yaw_sign_{-1.0}, imu_yaw_bias_{0.0};
-  std::uint8_t controller_id_{0};
+  bool controller_auto_{true};
+  std::atomic<int> controller_id_{-1};   // 수신 스레드가 자동 선택하고 상태 로그가 읽는다
+  std::set<int> other_controllers_;      // 수신 스레드 전용
+  std::atomic<std::uint64_t> other_status_frames_{0};
   std::unique_ptr<CanBackend> backend_;
   std::mutex mutex_;
   std::thread reader_;

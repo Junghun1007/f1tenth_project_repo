@@ -23,7 +23,7 @@ VESC가 CAN으로 방송하는 상태 메시지(STATUS 1: ERPM·모터 전류·d
 
 CAN 장치: `can_backend:=slcan` (기본, CANable 2 기본 펌웨어, `slcan_channel:=/dev/ttyACM0 slcan_bitrate:=500000`) 또는
 `can_backend:=socketcan` (`can_interface:=can0`, 커널 수신 시각; candleLight 펌웨어 + `gs_usb` 모듈 필요).
-VESC 번호는 `can_controller_id` (기본 0). 차량 값(기어비·바퀴 지름·필터)은 `vehicle_dynamics_monitor/config/vehicle_dynamics.yaml`을 그대로 읽는다.
+VESC 번호는 `can_controller_id` (기본 `auto`: 처음 STATUS 1을 보낸 VESC로 고정하고 로그 `VESC CAN controller auto-selected: N`에 남김. 다른 VESC도 STATUS 1을 보내면 경고. 숫자로 주면 그 번호만 사용). 차량 값(기어비·바퀴 지름·필터)은 `vehicle_dynamics_monitor/config/vehicle_dynamics.yaml`을 그대로 읽는다.
 
 ## 확인
 
@@ -36,8 +36,11 @@ ros2 topic hz /vesc/can/erpm_stamped
 ros2 topic echo /rosout --field msg | grep -E "VESC CAN|ERPM source"
 ```
 
-- `[VESC CAN] ... status1=<Hz>`: 0이면 VESC가 CAN 상태 메시지를 안 보냄 → VESC Tool App Settings → General → CAN Status Message
-  (STATUS 1 켜기, 50~200 Hz) 확인, 또는 `can_controller_id`가 VESC 번호와 다름
+- `[VESC CAN] ... vesc=112(auto) status1=<Hz>`: status1이 0이면 VESC가 CAN 상태 메시지를 안 보냄 → VESC Tool App Settings →
+  General → CAN Status Message (STATUS 1 켜기, 100~200 Hz) 확인. `vesc=auto(waiting)`이면 아직 STATUS 1을 하나도 못 받음.
+  `can_controller_id`를 숫자로 줬다면 VESC 번호와 같은지 확인 (`other_vesc`가 늘면 다른 번호의 VESC가 보내는 중)
+- 연결 점검 (auto_drive를 끄고, 수신만): `python3 src/vesc_can_odometry/tools/can_check.py` → 프레임 수, VESC 번호,
+  메시지별 Hz, 최근 ERPM·온도와 auto_drive 실행 인자를 보여 준다 (표준 라이브러리만 사용)
 - `ERPM source: CAN` / `UART fallback`: auto_drive가 지금 쓰는 ERPM
 
 ## 기존 경로 폐기 (CAN이 실차에서 안정적으로 확인된 뒤)

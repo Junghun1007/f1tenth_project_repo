@@ -57,6 +57,10 @@ static void testDecode()
   auto short_frame = status1Frame(7, 100, 0, 0);
   short_frame.dlc = 6;
   CHECK(!decodeStatus1(short_frame, 7));
+  // 번호 자동 선택용: 어느 VESC든 STATUS 1이면 번호와 함께
+  const auto any = decodeAnyStatus1(status1Frame(112, 3000, 0, 0));
+  CHECK(any && any->controller_id == 112 && any->erpm == 3000);
+  CHECK(!decodeAnyStatus1(other));                               // STATUS 2는 아님
   // 상위 비트(우선순위 등)는 원본처럼 무시
   auto high = status1Frame(0, 4000, 0, 0);
   high.id |= 0x1F0000U;

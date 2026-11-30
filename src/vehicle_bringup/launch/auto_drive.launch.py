@@ -115,6 +115,20 @@ _CAN_ESTIMATOR_KEYS = (
 )
 
 
+def _can_controller_id(context):
+    """can_controller_id: auto(기본) → -1 = 처음 STATUS 1을 보낸 VESC 번호로 자동 고정, 또는 0~255."""
+    text = LaunchConfiguration("can_controller_id").perform(context).strip().lower()
+    if text == "auto":
+        return -1
+    try:
+        value = int(text)
+    except ValueError:
+        raise RuntimeError("can_controller_id must be auto or 0..255") from None
+    if not 0 <= value <= 255:
+        raise RuntimeError("can_controller_id must be auto or 0..255")
+    return value
+
+
 def _can_odometry_node(context):
     """VESC CAN 상태 메시지 → 시각이 찍힌 ERPM(auto_drive) + 차량 가속도(카메라 안정화). 같은 컨테이너에 올린다."""
     backend = LaunchConfiguration("can_backend").perform(context)
@@ -129,7 +143,7 @@ def _can_odometry_node(context):
         "can_interface": LaunchConfiguration("can_interface").perform(context),
         "slcan_channel": LaunchConfiguration("slcan_channel").perform(context),
         "slcan_bitrate": int(LaunchConfiguration("slcan_bitrate").perform(context)),
-        "can_controller_id": int(LaunchConfiguration("can_controller_id").perform(context)),
+        "can_controller_id": _can_controller_id(context),
         "erpm_stamped_topic": "/vesc/can/erpm_stamped",
         "erpm_topic": "/vesc/can/measured_erpm",
     })
@@ -525,7 +539,10 @@ def generate_launch_description():
             "can_interface": LaunchConfiguration("can_interface"),
             "slcan_channel": LaunchConfiguration("slcan_channel"),
             "slcan_bitrate": ParameterValue(LaunchConfiguration("slcan_bitrate"), value_type=int),
-            "can_controller_id": ParameterValue(LaunchConfiguration("can_controller_id"), value_type=int),
+            # 기존 노드는 번호 자동 선택이 없다: auto면 예전 기본값 0
+            "can_controller_id": ParameterValue(PythonExpression([
+                "0 if '", LaunchConfiguration("can_controller_id"), "'.strip().lower() == 'auto' else int('",
+                LaunchConfiguration("can_controller_id"), "')"]), value_type=int),
             "commanded_duty_topic": "/drive/current_duty",
             "measured_erpm_topic": _VESC["measured_erpm_topic"],
             "connection_status_topic": _VESC["connection_status_topic"],
@@ -572,7 +589,8 @@ def generate_launch_description():
         DeclareLaunchArgument("can_interface", default_value="can0"),
         DeclareLaunchArgument("slcan_channel", default_value="/dev/ttyACM0"),
         DeclareLaunchArgument("slcan_bitrate", default_value="500000"),
-        DeclareLaunchArgument("can_controller_id", default_value="0"),
+        DeclareLaunchArgument("can_controller_id", default_value="auto",
+                              description="VESC CAN 번호: auto(기본, erpm_source:=can에서 처음 STATUS 1을 보낸 VESC) | 0~255"),
         DeclareLaunchArgument("tunnel_enabled", default_value="false"),
         DeclareLaunchArgument("tunnel_ir_imu_enabled", default_value="true",
                               description="Apply capture-time IMU tilt to tunnel IR BEV; false uses fixed measured ground pose."),
