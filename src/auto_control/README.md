@@ -54,6 +54,32 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true
 브라우저로 `http://<jetson-ip>:8765`를 연다. 인증이 없으므로 차량 전용 네트워크에서만 쓴다.
 수동 주행 launch, cone_drive_test 등 OAK·VESC를 쓰는 다른 실행은 끈다.
 
+## 적응형 회피 실차 실험
+
+`adaptive_avoidance:=true`로 켭니다. 기본값은 `false`입니다.
+
+```bash
+ros2 launch vehicle_bringup auto_drive.launch.py \
+  tunnel_enabled:=true \
+  tunnel_valid_handover:=true \
+  corner_plan:=false \
+  speed_mps:=1.5 \
+  min_speed_mps:=0.9 \
+  erpm_source:=can \
+  adaptive_avoidance:=true
+```
+
+RGB 차선에서 최근 2초 안에 관측한 차선과 현재 경계 중 방향·위치가 맞는 부분을 이어 씁니다.
+확정 콘은 다시 보이지 않아도 마지막 관측부터 최대 1초 동안, 차체가 지나갈 때까지 계획에 반영합니다.
+콘 묶음의 앞뒤 거리와 좌우 배열로 가까운 탐색 거리를 잡고, 먼 후보가 이어지는지 먼저 확인합니다.
+코너 기준선이 잘리면 짧은 원호로 먼 방향을 가늠할 수 있습니다. 원호를 써서 찾은 경로는 관측 구간까지만 사용하고
+그 안에서 멈출 수 있는 속도로 제한합니다. 가까운 차선 내 후보만 유효하면 속도를 줄입니다. 가까운 구간의 차선이 확인되고 차선 내 후보가 막혔을 때만
+롤아웃을 통과한 차선 밖 후보를 적용합니다. IR 터널과 이미 활성화된 콘 옆 경로 고정은 기존 경로를 사용합니다.
+
+활성 상태의 `frames.csv`에는 판단 결과 `adaptive_decision`, 근거리·먼 탐색 거리
+`adaptive_near_m`과 `adaptive_far_m`, 관측 차선 연결 여부 `adaptive_reference`가 추가됩니다.
+시뮬레이터의 전체 로그 복원과 달리 실행 시점까지 실제로 받은 관측만 사용합니다.
+
 ## 출발
 
 1. 차를 평평한 바닥에 세운 채 실행 → bev_processor가 카메라 자세를 측정(점검 영역 "카메라 자세 PASS")

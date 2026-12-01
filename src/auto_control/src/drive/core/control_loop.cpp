@@ -73,6 +73,10 @@ void ControlLoop::apply_settings(const Settings & s) {
   pp.max_steer_rad = rc_.steering.max_steer_rad;
   pp.steer_rate_rad_s = s.steering_rate_rad_s;
   planner_.set_params(pp, s.control);
+  if (rc_.adaptive_avoidance) {
+    const double deceleration = s.lon.mode == 2 ? s.lon.duty_only.planning_deceleration_mps2 : s.planning_decel;
+    adaptive_.set_params(pp, s.control, mp, deceleration);
+  }
   lon_.set_params(s.lon);
   auto sp = rc_.steering;
   sp.steering_current_weight = s.steering_current_weight;
@@ -227,7 +231,14 @@ void ControlLoop::on_handover_mode(const std::string & mode, double t) { std::lo
 
 void ControlLoop::on_detections(const DetectionFrame & f) {
   std::lock_guard<std::mutex> l(m_);
-  if (!obstacles_suspended_ && f.detector_generation == detector_generation_) pending_det_ = f;
+  if (obstacles_suspended_ || f.detector_generation != detector_generation_) return;
+  if (rc_.adaptive_avoidance && lane_source_ == LaneSource::RGB && f.depth_valid) {
+    const double t_pose = (f.depth_time > 0 ? f.depth_time : f.capture_time) + s_.obs_time_offset_s;
+    auto pose = odom_pose_at(t_pose);
+    if (!pose) pose = odom_pose_at(f.capture_time);
+    if (pose) adaptive_.observe_cones(*pose, f.capture_time, f.cones);
+  }
+  pending_det_ = f;
 }
 
 bool ControlLoop::detector_switch_allowed_locked() const {
@@ -245,6 +256,7 @@ bool ControlLoop::activate_detector(std::uint64_t generation, bool require_stand
   std::lock_guard<std::mutex> l(m_);
   if (require_standstill && !detector_switch_allowed_locked()) return false;
   detector_generation_ = generation;
+  adaptive_.clear();
   pending_det_.reset();
   last_det_ = {};
   latest_sl_.clear();
@@ -289,6 +301,7 @@ void ControlLoop::on_refit_done(bool ok, const std::string & reason, double t) {
 
 void ControlLoop::clear_lane_path() {
   lane_ = {};
+  adaptive_.clear_lane();
   accepted_lane_pose_.reset();
   lane_departure_ = {};
   planner_.reset();
@@ -299,6 +312,7 @@ void ControlLoop::clear_lane_path() {
 
 void ControlLoop::clear_memories() {
   memory_.clear();
+  adaptive_.clear();
   lane_mem_.clear();
   lane_mem_view_.clear();
   lock_.clear();
@@ -386,6 +400,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
   const bool recording = on_record && recording_.load(std::memory_order_relaxed);
   if (s_.memory_mode == 0) integrate_detections();
   const bool source_changed = lane_source_ != source;
+  if (source_changed) adaptive_.clear();
   lane_source_ = source;
   const auto & active_lane = source == LaneSource::IR ? s_.ir_lane : s_.rgb_lane;
   if (!active_lane.connection_enabled || !active_lane.centerline_enabled) {
@@ -438,15 +453,38 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     stats_.record("corner_plan", tc, now_sec());
   }
   bool have_path = false;
+  AdaptivePlan adaptive;
   if (lane_.valid) {
-    const auto pose_lane = accepted_lane_pose_ ? *accepted_lane_pose_ : odom_pose_at(lane_.capture_time).value_or(odom_pose());
+    const auto observed_pose = accepted_lane_pose_ ? accepted_lane_pose_ : odom_pose_at(lane_.capture_time);
+    const auto pose_lane = observed_pose ? *observed_pose : odom_pose();
     const bool commit = s_.memory_mode == 2;
     std::vector<Vec2> blind;
     double blind_end = -1;
-    const auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
-    if (recording) rec_cones_ = cones;
+    auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
+    // Keep the existing IR handover and any active lane-memory lock.
+    const bool experiment = rc_.adaptive_avoidance && source == LaneSource::RGB && !obstacles_suspended_ &&
+      observed_pose && (!source_changed || accepted);
     if (commit) lock_.refresh(blind_end);
-    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), commit ? lock_.pin() : nullptr, commit ? &blind : nullptr);
+    const auto * pin = commit ? lock_.pin() : nullptr;
+    if (experiment && !pin && cones.size() <= 1) {
+      // The existing local cone sequence is already the reference for a dense group.
+      const auto remembered = adaptive_.cones(pose_lane, now);
+      const double merge_distance = std::max(0.12, s_.memory.merge_distance);
+      for (const auto & cone : remembered) {
+        if (std::none_of(cones.begin(), cones.end(), [&](const auto & point) {
+          return std::hypot(point.x - cone.x, point.y - cone.y) < merge_distance;
+        })) cones.push_back(cone);
+      }
+    }
+    if (recording) rec_cones_ = cones;
+    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+    if (experiment) {
+      if (!pin && blind.empty()) {
+        adaptive = adaptive_.plan(std::move(plan_), lane_, cones, pose_lane, speed_, steer_.angle(), now);
+        plan_ = std::move(adaptive.plan);
+      }
+      if (accepted) adaptive_.observe_lane(lane, pose_lane);
+    }
     {   // 회피 경로 탐색(Frenet DP·롤아웃)만의 시간. 콘이 없으면 중앙선 추종이라 거의 0
       const double t_plan = now_sec();
       stats_.record("plan", t_plan, t_plan + plan_.compute_ms * 1e-3);
@@ -496,6 +534,10 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       for (auto & point : r.plan_path) point = to_local(to_world(point, plan_pose_), r.pose);
     }
     r.cones_world = rec_cones_;
+    r.adaptive_decision = adaptive.decision;
+    r.adaptive_near_m = adaptive.near_m;
+    r.adaptive_far_m = adaptive.far_m;
+    r.adaptive_reference = adaptive.restored_reference;
     on_record(r);
   }
   return control_step(now, have_path);
@@ -627,6 +669,13 @@ DriveState ControlLoop::state() const { std::lock_guard<std::mutex> l(m_); retur
 
 bool ControlLoop::cones_nearby() const {
   std::lock_guard<std::mutex> l(m_);
+  if (rc_.adaptive_avoidance && lane_source_ == LaneSource::RGB && !obstacles_suspended_) {
+    const auto pose = odom_pose();
+    for (const auto & cone : adaptive_.cones(pose, now_sec())) {
+      const auto q = to_local(cone, pose);
+      if (q.x > -0.6 && q.x < 3.5 && std::abs(q.y) < 1.0) return true;
+    }
+  }
   if (s_.memory_mode >= 1) {
     for (const auto & m : lane_mem_view_) if (m.x > -0.6 && m.x < 3.5 && std::abs(m.y) < 1.0) return true;
     return !last_det_.cones.empty();

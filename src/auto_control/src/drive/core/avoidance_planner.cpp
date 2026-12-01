@@ -98,6 +98,7 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
       const auto & csl = use_pin || !pin_active ? cones_sl : all_sl;
       const auto & cloc = use_pin || !pin_active ? mem_local : all_local;
       for (const auto & tier : tiers) {
+        if (!tier.lane_hard && !p_.allow_free) continue;
         std::optional<std::pair<std::vector<Vec2>, bool>> found;
         for (double extra : {0.0, p_.rollout_retry_margin}) {
           const auto ls = frenet_dp(p_, l0, rear_sl, csl, s_end, extra, tier.lane_hard, tier.relaxed, l_des, use_pin);
@@ -109,7 +110,7 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
           if (!found || ok) found = std::make_pair(std::move(path), ok);
           if (ok) break;   // 충돌 예상이면 여유를 늘려 한 번 더
         }
-        if (!found) continue;
+        if (!found || (p_.require_rollout && !found->second)) continue;
         out.path_local = std::move(found->first);
         out.rollout_ok = found->second;
         out.mode = tier.mode;

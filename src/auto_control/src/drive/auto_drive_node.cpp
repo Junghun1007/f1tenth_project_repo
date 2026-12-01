@@ -171,6 +171,9 @@ public:
     const auto share = ament_index_cpp::get_package_share_directory("auto_control");
     const auto mode = declare_parameter<std::string>("mode", "drive");
     if (mode != "detect" && mode != "drive") throw std::invalid_argument("mode must be detect or drive");
+    rcl_interfaces::msg::ParameterDescriptor startup_only;
+    startup_only.read_only = true;
+    rc_.adaptive_avoidance = declare_parameter<bool>("adaptive_avoidance", false, startup_only);
     rc_.wheelbase = declare_parameter<double>("vehicle.wheelbase_m", 0.33);
     rc_.wheel_diameter_m = declare_parameter<double>("vehicle.wheel_diameter_m", 0.1095);
     rc_.motor_pole_pairs = int(declare_parameter<int>("vehicle.motor_pole_pairs", 2));
@@ -1232,7 +1235,9 @@ private:
       rec_ = std::make_unique<std::ofstream>(dir + "/frames.csv");
       if (!*rec_) { rec_.reset(); return {false, "폴더를 만들 수 없음: " + dir}; }
       *rec_ << std::setprecision(10)
-            << "t,pose_x,pose_y,pose_yaw,speed,yaw_rate,state,plan_mode,rollout_ok,obstacle_active,left,right,path,plan,cones,center\n";
+            << "t,pose_x,pose_y,pose_yaw,speed,yaw_rate,state,plan_mode,rollout_ok,obstacle_active,left,right,path,plan,cones,center";
+      if (rc_.adaptive_avoidance) *rec_ << ",adaptive_decision,adaptive_near_m,adaptive_far_m,adaptive_reference";
+      *rec_ << '\n';
       rec_dir_ = dir;
       rec_t0_ = acd::now_sec();
       rec_frames_ = 0;
@@ -1256,7 +1261,9 @@ private:
       m << "{\"label\":\"" << label << "\",\"started\":\"" << time_string("%Y-%m-%d %H:%M:%S") << "\",\"camera_x\":" << camera_x
         << ",\"wheelbase\":" << rc_.wheelbase << ",\"vehicle_length\":" << registry_.get("plan.vehicle_length_m")
         << ",\"vehicle_width\":" << registry_.get("plan.vehicle_width_m") << ",\"rear_overhang\":" << registry_.get("plan.vehicle_rear_overhang_m")
-        << ",\"cone_size\":" << registry_.get("object.cone_size_m") << ",\"memory_mode\":" << registry_.get("memory.mode") << "}\n";
+        << ",\"cone_size\":" << registry_.get("object.cone_size_m") << ",\"memory_mode\":" << registry_.get("memory.mode");
+      if (rc_.adaptive_avoidance) m << ",\"adaptive_avoidance\":true";
+      m << "}\n";
     }
     open_cone_log(dir, "cone_obs.csv");
     if (param_dump_thread_.joinable()) param_dump_thread_.join();   // 직전 녹화의 덤프가 아직 돌고 있으면 끝날 때까지
@@ -1302,7 +1309,11 @@ private:
     put_pts(o, f.path, 40); o << ',';
     put_pts(o, f.plan_path, 40); o << ',';
     put_pts(o, f.cones_world, 60); o << ',';
-    put_pts(o, f.center, 40); o << '\n';
+    put_pts(o, f.center, 40);
+    if (rc_.adaptive_avoidance) {
+      o << ',' << f.adaptive_decision << ',' << f.adaptive_near_m << ',' << f.adaptive_far_m << ',' << int(f.adaptive_reference);
+    }
+    o << '\n';
     if (++rec_frames_ % 30 == 0) o.flush();
   }
 

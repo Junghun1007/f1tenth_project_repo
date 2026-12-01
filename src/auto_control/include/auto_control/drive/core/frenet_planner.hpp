@@ -28,6 +28,7 @@ struct PlannerParams {
   // forward_extension: 중앙선이 계획 거리보다 짧으면 끝 곡률을 0까지 줄여 가며 원호로 늘린다 (0 = 끔, 기본 끔).
   // 녹화 재생에서는 늘린 길로 콘을 계산하면 오히려 막힘이 늘었다 (코너 끝 fallback 41→69~75) → 실차 시험용
   double forward_extension{0.0}, beyond_end_margin{0.1};
+  bool allow_free{true}, require_rollout{false};  // Per-search gates for the adaptive planner.
   double cone_half{0.065};
   // 차량
   double wheelbase{0.33}, length{0.50}, width{0.30}, rear_overhang{0.12};
