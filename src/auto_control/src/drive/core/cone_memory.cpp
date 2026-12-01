@@ -1,5 +1,6 @@
 // Copied from src/cone_drive_test/src/core/cone_memory.cpp (1113ML) — auto_control로 옮김
 #include "auto_control/drive/core/cone_memory.hpp"
+#include "auto_control/drive/core/visibility.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -121,6 +122,74 @@ std::vector<Vec2> ConeMemory::confirmed_world() const {
   std::vector<Vec2> out;
   for (const auto & tr : tracks_) if (confirmed(tr)) out.push_back(tr.world);
   return out;
+}
+
+namespace {
+constexpr double kFreshConeSec = 0.30;
+constexpr double kHandoffProgressM = 0.02;
+}
+
+void RearConeMemory::observe(const Pose2 & pose, double time, const std::vector<ConeObservation> & observations,
+                             const MemoryParams & params) {
+  if (time <= observed_at_) return;
+  observed_at_ = time;
+  visible_.clear();
+  contacts_.erase(std::remove_if(contacts_.begin(), contacts_.end(), [time](const Contact & contact) {
+    return !contact.retained && time - contact.seen_at > kFreshConeSec;
+  }), contacts_.end());
+  std::vector<Contact> new_contacts;
+  for (const auto & observation : observations) {
+    if (observation.class_id != 0) continue;
+    const auto & local = observation.center;
+    const auto world = to_world(local, pose);
+    visible_.push_back(world);
+    // Reobservation replaces one nearby contact. Match only against previous frames.
+    auto matched = contacts_.end();
+    double best = params.merge_distance;
+    for (auto it = contacts_.begin(); it != contacts_.end(); ++it) {
+      const double distance = std::hypot(it->world.x - world.x, it->world.y - world.y);
+      if (distance < best) {
+        best = distance;
+        matched = it;
+      }
+    }
+    const bool retained = matched != contacts_.end() && matched->retained;
+    if (matched != contacts_.end()) contacts_.erase(matched);
+    if (local.x <= params.blind_front && std::abs(local.y) <= params.bev_y_max)
+      new_contacts.push_back({world, pose, local.x, time, retained});
+  }
+  contacts_.insert(contacts_.end(), new_contacts.begin(), new_contacts.end());
+}
+
+std::vector<Vec2> RearConeMemory::visible_world(double time) const {
+  return time - observed_at_ <= kFreshConeSec ? visible_ : std::vector<Vec2>{};
+}
+
+std::vector<Vec2> RearConeMemory::retained_world(const Pose2 & pose, double time, const MemoryParams & params,
+                                                 const CameraGeometry & camera, double cone_size) {
+  const double rear_limit = -(params.front_axle_to_rear_bumper + cone_size / 2 + params.delete_behind);
+  const bool fresh_frame = time - observed_at_ <= kFreshConeSec;
+  std::vector<Vec2> world;
+  contacts_.erase(std::remove_if(contacts_.begin(), contacts_.end(), [&](Contact & contact) {
+    const Vec2 local = to_local(contact.world, pose);
+    if (local.x < rear_limit || local.x > params.blind_front + kHandoffProgressM) return true;
+    if (!contact.retained && time - contact.seen_at > kFreshConeSec) return true;
+    if (!contact.retained && contact.seen_x - local.x >= kHandoffProgressM && std::abs(local.y) <= params.bev_y_max) {
+      const auto & last = contact.seen_pose;
+      const double advance = (pose.x - last.x) * std::cos(last.yaw) + (pose.y - last.y) * std::sin(last.yaw);
+      if (advance >= kHandoffProgressM && (local.x <= 0.0 || expected_visible({local}, camera, cone_size).empty()))
+        contact.retained = true;
+    }
+    if (contact.retained && !(fresh_frame && contact.seen_at == observed_at_)) world.push_back(contact.world);
+    return false;
+  }), contacts_.end());
+  return world;
+}
+
+void RearConeMemory::clear() {
+  visible_.clear();
+  contacts_.clear();
+  observed_at_ = -std::numeric_limits<double>::infinity();
 }
 
 }  // namespace auto_control::drive

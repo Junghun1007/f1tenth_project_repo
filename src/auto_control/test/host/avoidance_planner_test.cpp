@@ -125,3 +125,16 @@ TEST(cones_beyond_reference_end_do_not_block_the_lane) {   // 짧게 잘린 중�
   AvoidancePlanner old{off, ControlParams{}};
   CHECK(old.plan(lane, {{0.75, 0.0}}, {0, 0, 0}, 1.0, 0.0).mode != PlanMode::Center);
 }
+
+TEST(rear_cone_rollout_checks_center_path_and_limits_speed_on_collision) {
+  AvoidancePlanner planner{PlannerParams{}, ControlParams{}};
+  const auto lane = straight_lane();
+  const std::vector<Vec2> clear_rear{{-0.30, 0.50}};
+  const auto clear = planner.plan(lane, {}, {}, 0.5, 0.0, nullptr, nullptr, &clear_rear);
+  CHECK(clear.mode == PlanMode::Center && clear.rollout_ok);
+  const std::vector<Vec2> blocked_rear{{-0.30, 0.11}};
+  const auto blocked = planner.plan(lane, {}, {}, 0.5, 0.0, nullptr, nullptr, &blocked_rear);
+  CHECK(blocked.obstacle_active);
+  CHECK(!blocked.rollout_ok);
+  CHECK(blocked.speed_cap == 0.0);
+}

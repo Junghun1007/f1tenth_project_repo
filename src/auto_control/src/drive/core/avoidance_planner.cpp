@@ -21,7 +21,7 @@ const char * plan_mode_name(PlanMode m) {
 
 PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vector<Vec2> & cones_world, const Pose2 & pose,
                                   double speed, double steer, const LanePin * pin,
-                                  const std::vector<Vec2> * blind_world) {
+                                  const std::vector<Vec2> * blind_world, const std::vector<Vec2> * rear_world) {
   const auto t0 = std::chrono::steady_clock::now();
   PlanResult out;
   const auto & ref = lane.center.size() >= 4 ? lane.center : lane.path;
@@ -63,6 +63,18 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   DesiredOffset l_des;
   for (auto i : order) { l_des.s.push_back(dsl[i].x); l_des.l.push_back(dsl[i].y); }
 
+  std::vector<Vec2> rear_local;
+  if (rear_world) {
+    for (const auto & w : *rear_world) {
+      rear_local.push_back(to_local(w, pose));
+      mem_local.push_back(rear_local.back());
+      cones_sl.push_back(project_sl(rear_local.back(), f));
+    }
+  }
+  const double v_roll = std::max(speed, c_.obstacle_speed);   // 곧 도달할 장애물 구간 속도까지 가정
+  const auto rear_clear = [&](const std::vector<Vec2> & path) {
+    return rear_local.empty() || rollout_ok(p_, c_, path, rear_local, v_roll, steer).ok;
+  };
   // 차가 실제로 지나갈 폭에 걸리는 콘만 회피 계획을 켠다: 지금 옆 위치(l0)와 따라갈 경로(l_des) 사이 띠에서
   // 차체 반폭 + 권장 여유 + 콘 반폭 + activation_margin 안. 그 밖의 콘은 비용이 0이라 계획해도 중앙선과 같은 결과
   // (예전: 차선 중앙선 ±(차선 반폭 + 허용 이탈 + 권장 여유 + …) ≈ 0.62 m → 코너에서 차선 밖 콘에도 계획이 켜졌다)
@@ -83,12 +95,16 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   if (!near) {
     for (const auto & q : drive) if (q.x >= -0.05) out.path_local.push_back(q);
     out.mode = PlanMode::Center;
-    have = true;
-  } else {
+    have = rear_clear(out.path_local);
+    if (!have) {
+      out.path_local.clear();
+      out.obstacle_active = true;
+    }
+  }
+  if (!have) {
     // 차선 안(기본 여유) → 차선 안(여유 축소) → 차선 밖. 차선 밖은 차가 지나갈 틈이 아예 없을 때만
     struct Tier { bool lane_hard, relaxed; PlanMode mode; };
     const Tier tiers[] = {{true, false, PlanMode::Lane}, {true, true, PlanMode::LaneRelaxed}, {false, false, PlanMode::Free}};
-    const double v_roll = std::max(speed, c_.obstacle_speed);   // 곧 도달할 장애물 구간 속도까지 가정
     std::vector<const LanePin *> pins{pin_active ? pin : nullptr};
     if (pin_active) pins.push_back(nullptr);   // 고정을 지킬 수 없으면(새로 보인 콘과 충돌) 고정 없이 다시
     std::vector<Vec2> all_sl = cones_sl, all_local = mem_local;
@@ -106,7 +122,7 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
           path.reserve(ls->s.size());
           for (std::size_t i = 0; i < ls->s.size(); ++i) path.push_back(from_frenet(ls->s[i], ls->l[i], f));
           const bool ok = rollout_ok(p_, c_, path, cloc, v_roll, steer).ok;
-          if (!found || ok) found = std::make_pair(std::move(path), ok);
+          if ((!found || ok) && (ok || rear_clear(path))) found = std::make_pair(std::move(path), ok);
           if (ok) break;   // 충돌 예상이면 여유를 늘려 한 번 더
         }
         if (!found) continue;
@@ -132,7 +148,9 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
     last_path_world_.clear();
     for (const auto & q : out.path_local) last_path_world_.push_back(to_world(q, pose));
   }
-  if (!out.rollout_ok) out.speed_cap = c_.rollout_fail_speed;
+  if (!out.rollout_ok) {
+    out.speed_cap = rear_clear(out.path_local) ? c_.rollout_fail_speed : 0.0;
+  }
   out.compute_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return out;
 }

@@ -21,7 +21,8 @@ struct Rig {
   RuntimeConfig rc;
   std::unique_ptr<ControlLoop> loop;
   double t{100.0};
-  explicit Rig(DriveMode mode) {
+  explicit Rig(DriveMode mode, bool rear_cone_memory = false) {
+    rc.rear_cone_memory = rear_cone_memory;
     register_params(params);
     loop = std::make_unique<ControlLoop>(mode, rc);
     loop->apply_settings(settings_from(params));
@@ -601,4 +602,60 @@ TEST(detector_switch_accepts_only_new_generation_after_standstill) {
 
   r.step(.4);
   CHECK(!r.loop->activate_detector(2, true));
+}
+
+TEST(rear_cone_mode_records_latest_frame_instead_of_world_memory) {
+  Rig r(DriveMode::Detect, true);
+  RecordFrame last;
+  r.loop->on_record = [&](const RecordFrame & frame) { last = frame; };
+  r.loop->set_recording(true);
+  for (int i = 0; i < 5; ++i) r.step();
+  const auto detect = [&](std::optional<Vec2> cone) {
+    DetectionFrame frame;
+    frame.capture_time = r.t - 0.02;
+    if (cone) {
+      ConeObservation observation;
+      observation.center = *cone;
+      frame.cones.push_back(observation);
+    }
+    r.loop->on_detections(frame);
+    r.step();
+  };
+  detect(Vec2{1.0, 0.20});
+  CHECK(last.cones_world.size() == 1);
+  CHECK(r.loop->telemetry(true, r.t).memory_mode == kRearConeMemoryMode);
+  detect(Vec2{1.0, -0.21});
+  CHECK(last.cones_world.size() == 1);
+  if (!last.cones_world.empty()) CHECK_NEAR(last.cones_world.front().y, -0.21, 1e-9);
+  detect(std::nullopt);
+  CHECK(last.cones_world.empty());
+}
+
+TEST(rear_cone_mode_keeps_only_passing_cone_after_empty_detection) {
+  Rig r(DriveMode::Detect, true);
+  RecordFrame last;
+  r.loop->on_record = [&](const RecordFrame & frame) { last = frame; };
+  r.loop->set_recording(true);
+  for (int i = 0; i < 25; ++i) r.step(1.0);
+  DetectionFrame seen;
+  seen.capture_time = r.t - 0.02;
+  ConeObservation near, far;
+  near.center = {0.25, 0.24};
+  far.center = {1.10, -0.24};
+  seen.cones = {near, far};
+  r.loop->on_detections(seen);
+  r.step(1.0);
+  CHECK(last.cones_world.size() == 2);
+  CHECK(r.loop->telemetry(true, r.t).memory.empty());
+
+  DetectionFrame gone;
+  gone.capture_time = r.t - 0.02;
+  r.loop->on_detections(gone);
+  for (int i = 0; i < 8; ++i) r.step(1.0);
+  CHECK(last.cones_world.size() == 1);
+  CHECK(r.loop->telemetry(true, r.t).memory.size() == 1);
+
+  for (int i = 0; i < 40; ++i) r.step(1.0);
+  CHECK(last.cones_world.empty());
+  CHECK(r.loop->telemetry(true, r.t).memory.empty());
 }

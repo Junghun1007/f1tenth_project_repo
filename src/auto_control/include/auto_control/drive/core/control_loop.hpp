@@ -27,6 +27,8 @@ namespace auto_control::drive {
 
 std::vector<ConeObservation> obstacle_cells(const std::vector<ConeObservation> & obs, double cone_size, bool vehicles);
 
+inline constexpr int kRearConeMemoryMode = 4;  // telemetry and recordings
+
 struct RuntimeConfig {   // 재시작해야 바뀌는 값 (ROS 파라미터)
   double wheelbase{0.33};
   double wheel_diameter_m{0.1095};
@@ -37,6 +39,7 @@ struct RuntimeConfig {   // 재시작해야 바뀌는 값 (ROS 파라미터)
   double lane_timeout_sec{0.0}, erpm_timeout_sec{0.2};   // lane_timeout 0 = 제한 없음
   double path_min_span_m{0.3}, path_max_gap_m{0.25}, geometry_window_m{0.12};
   double handover_request_period_sec{0.2};
+  bool rear_cone_memory{false};
 };
 
 struct AttitudeInfo { bool ok{false}; double height_m{0}, roll_deg{0}, pitch_down_deg{0}; std::string status{"WAITING"}; std::string message; };
@@ -171,6 +174,8 @@ private:
   mutable std::mutex odom_m_;   // odom_, odom_speed_, last_yaw_t_ 보호
   DriveStateMachine sm_;
   ConeMemory memory_;
+  RearConeMemory rear_cones_;
+  std::vector<Vec2> rear_cones_view_;
   LaneConeMemory lane_mem_;
   double last_lane_dist_{-1};
   std::vector<MemoryInfo> lane_mem_view_;   // 화면용 (차량 좌표)
