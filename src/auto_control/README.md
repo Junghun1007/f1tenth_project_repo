@@ -13,7 +13,7 @@
    ├─ BEV(CUDA) → line_detactor(차선 Fast-SCNN) → LaneResult(중앙선·차선 경계·정지선 거리)
    └─ 직접 전달 NV12
  auto_control::AutoDriveNode (src/drive/auto_drive_node.cpp)
-   ├ 검출 스레드: 최신 프레임만, 평균 40fps(yolo.max_fps) — YOLOX-tiny(con/truck/sedan/traffic_light)
+   ├ 검출 스레드: 최신 프레임만, 평균 40fps(yolo.max_fps) — YOLO11n-seg FP16(con/truck/sedan/traffic_light)
    │    신호등: 화면 전체 추론, 점수 가장 높은 신호등 박스의 HSV 색 / 콘·차량: 하단 ROI 안, 박스 안 깊이 → 위치
    ├ 제어: LaneResult마다 콘 기억 → Frenet 회피 계획·롤아웃 → 신호등 정지·앞차 추종 속도 상한 → Stanley·duty-only → 상태기계
    ├ 웹: http://<jetson-ip>:8765 (SSE 텔레메트리, BEV 원본·카메라 MJPEG은 켰을 때만)
@@ -107,7 +107,7 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true
 
 ## 객체 인식 모델 선택
 
-정차한 수동 상태에서 **파라미터 설정 → 장애물 → 객체 인식 모델**을 연다. `yolo.model_variant`는 YOLOX Tiny(0, 기본값) 또는 회전 학습 YOLO11n-seg(1)다. 세그멘테이션의 `yolo.precision`은 FP32(0), FP16(1, 기본값), INT8(2) 중 선택한다. 적용하면 Jetson에서 엔진을 준비하고 시험 추론을 한다. 준비 중에는 주행 시작이 잠기며, 교체가 실패하면 현재 모델을 유지한다.
+기본 실행은 회전 학습 YOLO11n-seg(`yolo.model_variant: 1`)를 FP16(`yolo.precision: 1`)으로 불러온다. 정차한 수동 상태에서 **파라미터 설정 → 장애물 → 객체 인식 모델**을 열어 YOLOX Tiny(0)로 바꾸거나 세그멘테이션 정밀도를 FP32(0), FP16(1), INT8(2) 중에서 고를 수 있다. Jetson은 모델을 불러올 때 엔진을 준비하고 시험 추론을 한다. 준비 중에는 주행 시작이 잠기며, 교체가 실패하면 현재 모델을 유지한다.
 
 세그멘테이션은 CAM_A에 정렬한 깊이에서 객체당 최대 256개, 프레임당 최대 2,048개 후보를 확인한다. 마스크 안의 유효한 깊이점으로 구한 객체 위치를 기존 콘 기억, 앞차 추종, Frenet 회피에 넘긴다. 카메라 프리뷰에서 회색 점은 마스크 밖 후보, 하늘색 점은 깊이가 있는 마스크 안 후보, 주황색 점은 깊이가 0인 마스크 안 후보다.
 - 실차 없이 화면 보기: `web/index.html?demo&still` (`&scene=red|green|lead|tunnel`, `&cam=1`, `&params=1`)
@@ -158,7 +158,7 @@ IR 엔진 캐시는 `<모델>.ir_line_detactor.<방식>.engine`으로 따로 써
 
 - 제어: `auto_control_node`(Stanley + 전류 단계 제동 + 신호등 통과 판단·임시 정지 + 곡률 감속) → cone_drive_test 제어 루프
 - 장애물: 깊이 점구름 군집(`ObstacleDetectorNode`·`AvoidancePlan`) → YOLO 박스 깊이 + 콘 기억 + Frenet 회피
-- 신호등: `traffic_detection_test`(전용 YOLOX-s 640×160) → 멀티클래스 YOLOX-tiny의 traffic_light
+- 신호등: `traffic_detection_test`(전용 YOLOX-s 640×160) → 객체 인식 모델의 `traffic_light` 클래스
 - 화면: Python 원격 프리뷰·점검 창 → 내장 웹 서버(C++)
 - 안전 전환: `manual_control auto_handover`(AUTO → MANUAL 한 방향) → `safety_node`(MANUAL ↔ AUTO 반복)
 - 다른 패키지: `line_detactor`(LaneResult에 차선 경계·기준 중앙선, 좌우 재판정), `camera_driver`(깊이 CAM_A 정렬,
@@ -187,7 +187,7 @@ node src/auto_control/test/web/bev_geometry.test.js                             
 
 ROS 2 Humble 헤더로 `auto_control`(TensorRT 끔, `-DAUTO_CONTROL_TENSORRT=OFF`)을 실제로 빌드하고, 컨테이너에 컴포넌트를 올려
 가짜 차선·VESC·시작 측정 입력으로 점검 → [주행 시작] → AUTO(조이스틱 없음) → duty 출력 → [정지] → MANUAL → 재출발까지 확인했다
-(YOLO는 `model.yolo_backend:=CPU`, `model.yolo_precision:=fp32`).
+(YOLO는 `yolo.model_variant:=0`, `model.yolo_backend:=CPU`, `model.yolo_precision:=fp32`).
 
 **Jetson에서 확인 필요**: colcon 전체 빌드(CUDA·TensorRT·DepthAI), 깊이 CAM_A 정렬과 콘 위치(1.25배 확대 RGB ↔ 깊이 내부 파라미터 변환),
 YOLO 엔진·FPS, 신호등이 화면 전체 추론에서 잡히는지, IMU 요레이트 방향, 실차 주행·터널 전환.
