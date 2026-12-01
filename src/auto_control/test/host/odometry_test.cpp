@@ -35,3 +35,18 @@ TEST(hidden_cone_not_expected) {
   const auto vis = expected_visible({{0.45, 0.0}, {0.85, 0.0}, {2.0, 0.3}}, g, 0.13);
   CHECK(vis.size() == 1 && vis[0] == 0);
 }
+
+TEST(predict_extrapolates_without_changing_state) {   // 제어용 지금 자세: 마지막 IMU 시각 뒤를 같은 속도·요레이트로 외삽
+  Odometry o(0.33);
+  o.reset({0, 0, 0}, 0.0);
+  o.update(0.01, 1.5, 0.0);
+  const Pose2 before = o.pose();
+  const Pose2 p = o.predict(0.02, 1.5, 0.0);
+  CHECK_NEAR(p.x - before.x, 0.03, 1e-9);
+  CHECK_NEAR(p.y, before.y, 1e-9);
+  const Pose2 turn = o.predict(0.02, 1.5, 1.0);
+  CHECK_NEAR(turn.yaw, before.yaw + 0.02, 1e-9);
+  CHECK(turn.y > before.y);   // 왼쪽(+요레이트)으로 돎
+  CHECK_NEAR(o.pose().x, before.x, 1e-12);   // 상태는 그대로
+  CHECK_NEAR(o.predict(0.0, 1.5, 1.0).x, before.x, 1e-12);
+}

@@ -447,8 +447,13 @@ public:
     param_events_sub_ = create_subscription<rcl_interfaces::msg::ParameterEvent>("/parameter_events", rclcpp::ParameterEventsQoS(),
       [this](rcl_interfaces::msg::ParameterEvent::ConstSharedPtr e) { on_parameter_event(*e); }, in(status_group_));
 
-    watchdog_ = create_wall_timer(20ms, [this] {   // 차선 결과가 끊겨도 정지·제동이 이어지게
-      if (acd::now_sec() - last_lane_t_.load() > 0.05) publish(loop_->tick(acd::now_sec()));
+    // 고정 100 Hz 제어: 차선 결과 사이(약 20 ms, 늦으면 40 ms 이상)에도 마지막 계획 경로를 지금 자세로 옮겨 조향·duty를 갱신.
+    // 차선 결과가 막 나가게 한 명령(8 ms 안)과는 겹치지 않게 건너뜀. 차선이 끊겨도 정지·제동이 이어진다
+    control_timer_ = create_wall_timer(10ms, [this] {
+      const double now = acd::now_sec();
+      if (now - last_publish_t_.load() >= 0.008) publish(loop_->tick(now));
+    }, control_group_);
+    watchdog_ = create_wall_timer(20ms, [this] {
       drive_refit(acd::now_sec());
       drive_camera_reset(acd::now_sec());
       update_imu_calibration();
@@ -1116,6 +1121,7 @@ private:
   }
 
   void publish(const acd::StepOutput & o) {
+    last_publish_t_ = acd::now_sec();   // 제어 한 번이 돌았음 (100 Hz 타이머가 바로 다시 돌지 않게)
     if (!o.handover_request.empty()) {
       std_msgs::msg::String m;
       m.data = o.handover_request;
@@ -1500,7 +1506,7 @@ private:
   std::mutex hint_m_;   // last_hint_*
   unsigned last_hint_version_{~0u};
   bool last_hint_want_{false};
-  std::atomic<double> last_lane_t_{0}, last_joy_t_{-1e9};
+  std::atomic<double> last_lane_t_{0}, last_joy_t_{-1e9}, last_publish_t_{-1e9};
   int joy_start_button_{0}, joy_refit_button_{1}, joy_stop_button_{2};
   bool joy_start_was_{false}, joy_refit_was_{false}, joy_stop_was_{false};
   // 영상·깊이
@@ -1554,7 +1560,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<line_detactor_msgs::msg::LaneResult>::SharedPtr lane_sub_, ir_lane_sub_;
-  rclcpp::TimerBase::SharedPtr watchdog_, telemetry_, setup_timer_, perf_usage_timer_;
+  rclcpp::TimerBase::SharedPtr control_timer_, watchdog_, telemetry_, setup_timer_, perf_usage_timer_;
   rclcpp::CallbackGroup::SharedPtr imu_group_, vehicle_group_, control_group_, status_group_, web_group_;
   OnSetParametersCallbackHandle::SharedPtr on_set_;
 };

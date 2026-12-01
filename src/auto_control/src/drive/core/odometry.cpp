@@ -27,6 +27,13 @@ void Odometry::update(double t, double v, double w) {
 
 Pose2 Odometry::pose() const { return {rx_ + L_ * std::cos(psi_), ry_ + L_ * std::sin(psi_), psi_}; }
 
+Pose2 Odometry::predict(double dt, double v, double w) const {
+  if (!(dt > 0)) return pose();
+  const double mid = psi_ + 0.5 * w * dt;   // 중점 방향으로 한 걸음 (dt ≤ 0.1 s라 충분)
+  const double rx = rx_ + v * std::cos(mid) * dt, ry = ry_ + v * std::sin(mid) * dt, psi = psi_ + w * dt;
+  return {rx + L_ * std::cos(psi), ry + L_ * std::sin(psi), psi};
+}
+
 std::optional<Pose2> Odometry::pose_at(double t) const {
   if (hist_.empty() || t < hist_.front().t - 1e-9 || t > hist_.back().t + 1e-9) return std::nullopt;
   for (std::size_t i = 1; i < hist_.size(); ++i) {

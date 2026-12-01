@@ -10,6 +10,7 @@ namespace auto_control::drive {
 
 namespace {
 constexpr double kLanePoseToleranceSec = 0.02;
+constexpr double kOdomExtrapolateMaxSec = 0.1;   // IMU가 이보다 오래 끊기면 더 외삽하지 않음
 constexpr double kRad2Deg = 180.0 / 3.14159265358979323846;
 }
 
@@ -147,6 +148,13 @@ void ControlLoop::on_yaw_rate(double w, double t) {
 }
 
 Pose2 ControlLoop::odom_pose() const { std::lock_guard<std::mutex> lo(odom_m_); return odom_.pose(); }
+
+Pose2 ControlLoop::odom_pose_now(double now) const {
+  std::lock_guard<std::mutex> lo(odom_m_);
+  if (last_yaw_t_ < 0) return odom_.pose();
+  const double dt = std::clamp(now - last_yaw_t_, 0.0, kOdomExtrapolateMaxSec);
+  return odom_.predict(dt, odom_speed_, last_yaw_rate_.load(std::memory_order_relaxed));
+}
 
 std::optional<Pose2> ControlLoop::odom_pose_at(double t, double latest_tolerance) const {
   std::lock_guard<std::mutex> lo(odom_m_);
@@ -510,8 +518,8 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       stop_line_raw_t_ = lane_.capture_time;
       traffic_.update(stop_line_raw_m_, lane_.capture_time, d_lane, speed_);
     }
-    // 계획 자세 → 현재 자세로 옮겨 제어
-    const Pose2 now_pose = odom_pose();
+    // 계획 자세 → 현재 자세로 옮겨 제어 (IMU 도착 지연만큼 now까지 외삽)
+    const Pose2 now_pose = odom_pose_now(now);
     control_path_.clear();
     for (const auto & q : plan_.path_local) control_path_.push_back(to_local(to_world(q, pose_lane), now_pose));
     have_path = control_path_.size() >= 2;
@@ -548,7 +556,7 @@ StepOutput ControlLoop::tick(double now) {
   // 차선 결과가 잠깐 늦어도(lane_timeout 안) 마지막 계획 경로를 현재 자세로 옮겨 계속 추종한다. 그 이상은 상태기계가 정지
   bool have_path = false;
   if (lane_.valid && (rc_.lane_timeout_sec <= 0 || now - last_lane_t_ <= rc_.lane_timeout_sec) && !plan_.path_local.empty()) {
-    const Pose2 now_pose = odom_pose();
+    const Pose2 now_pose = odom_pose_now(now);
     control_path_.clear();
     for (const auto & q : plan_.path_local) control_path_.push_back(to_local(to_world(q, plan_pose_), now_pose));
     have_path = control_path_.size() >= 2;

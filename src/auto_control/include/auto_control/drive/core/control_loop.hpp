@@ -161,6 +161,9 @@ private:
   // 오도메트리는 400 Hz IMU 스레드가 갱신하므로 별도 락 (계획이 도는 동안 IMU·영상 안정화가 기다리지 않게).
   // 락 순서는 항상 m_ → odom_m_
   Pose2 odom_pose() const;
+  // 제어용 지금 자세: 오도메트리는 마지막 IMU 측정 시각까지만 적분돼 있으므로(도착 지연 p50 약 18 ms)
+  // 마지막 속도·요레이트로 now까지 외삽한다 (최대 kOdomExtrapolateMaxSec)
+  Pose2 odom_pose_now(double now) const;
   std::optional<Pose2> odom_pose_at(double t, double latest_tolerance = 0.0) const;
   double odom_distance() const;
   std::optional<double> odom_distance_at(double t) const;
