@@ -390,7 +390,7 @@ public:
       return out ? acd::Reply{true, params_save_path_} : acd::Reply{false, "cannot write " + params_save_path_};
     };
     cb.heartbeat = [this](const std::string & id) { loop_->on_heartbeat(id, acd::now_sec()); };
-    cb.record_start = [this](const std::string & label) { return record_start(label); };
+    cb.record_start = [this](const std::string & label, bool perf) { return record_start(label, perf); };
     cb.record_stop = [this] { return record_stop(); };
     loop_->on_record = [this](const acd::RecordFrame & f) { record_frame(f); };
     loop_->on_control_record = [this](const acd::ControlRecord & r) { record_control(r); };
@@ -456,6 +456,7 @@ public:
     }, control_group_);
     telemetry_ = create_wall_timer(33ms, [this] { send_telemetry(); }, web_group_);
     setup_timer_ = create_wall_timer(100ms, [this] { connect_reference(); }, status_group_);
+    perf_usage_timer_ = create_wall_timer(1s, [this] { log_perf_usage(); }, status_group_);   // 퍼포먼스 로그 중에만 씀
     // 터널 안 웹 "카메라": YOLO가 쉬는 동안 IR 카메라(CAM_B 왼쪽 흑백, 차선 입력 원본)를 보여 준다
     if (tunnel_enabled_) ir_camera_timer_ = create_wall_timer(66ms, [this] { publish_ir_camera(); }, web_group_);   // bev_processor 시작 측정이 끝나야 카메라 장착값이 생김
     inspect_thread_ = std::thread([this] { load_yolo(); });
@@ -463,6 +464,7 @@ public:
 
   ~AutoDriveNode() override {
     stopping_ = true;
+    loop_->stats().set_sink({});   // 검출 스레드 등이 파일이 닫힌 뒤 기록하지 않게
     bev_handoff::setDirectBevPreviewTap({});
     if (camera_consumer_) bev_handoff::unregisterDirectCameraConsumer(camera_consumer_);
     if (device_consumer_) bev_handoff::unregisterDeviceNv12Consumer(device_consumer_);
@@ -1219,10 +1221,13 @@ private:
   }
 
   bool recording() { std::lock_guard<std::mutex> l(rec_m_); return bool(rec_); }
+  bool perf_active() { std::lock_guard<std::mutex> l(perf_m_); return bool(perf_log_); }
 
   // <log.dir>/manual/<시각>_<상황>/ meta.json, params.yaml(auto_control), ros_params.yaml(모든 노드), param_changes.csv(녹화 중 변경),
-  //   frames.csv, cone_obs.csv
-  acd::Reply record_start(std::string label) {
+  //   frames.csv, cone_obs.csv, control.csv
+  //   perf=true면 추가로 perf.csv(모든 단계 기록 한 줄씩: 웹 스테이지 표와 같은 값), usage.csv(1초마다 CPU·GPU·메모리)
+  //   → tools/analyze_perf.py 로 단계별 p50/p90/p99
+  acd::Reply record_start(std::string label, bool perf = false) {
     for (auto & ch : label) if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '-' && ch != '_') ch = '_';
     if (label.empty()) label = "run";
     std::string dir;
@@ -1252,6 +1257,7 @@ private:
       control_rows_ = 0;
       loop_->set_recording(true);
     }
+    if (perf) start_perf_log(dir);
     double camera_x = 0;
     { std::lock_guard<std::mutex> l(status_m_); if (reference_) camera_x = reference_->position_vehicle_m[0]; }
     {
@@ -1263,12 +1269,13 @@ private:
         << ",\"vehicle_width\":" << registry_.get("plan.vehicle_width_m") << ",\"rear_overhang\":" << registry_.get("plan.vehicle_rear_overhang_m")
         << ",\"cone_size\":" << registry_.get("object.cone_size_m") << ",\"memory_mode\":" << registry_.get("memory.mode");
       if (rc_.adaptive_avoidance) m << ",\"adaptive_avoidance\":true";
+      if (perf) m << ",\"perf_log\":true";
       m << "}\n";
     }
     open_cone_log(dir, "cone_obs.csv");
     if (param_dump_thread_.joinable()) param_dump_thread_.join();   // 직전 녹화의 덤프가 아직 돌고 있으면 끝날 때까지
     param_dump_thread_ = std::thread([this, dir] { dump_all_params(dir + "/ros_params.yaml"); });
-    RCLCPP_INFO(get_logger(), "manual recording start: %s", dir.c_str());
+    RCLCPP_INFO(get_logger(), "manual recording start: %s%s", dir.c_str(), perf ? " (+perf)" : "");
     return {true, dir};
   }
 
@@ -1288,8 +1295,53 @@ private:
       rec_last_ = dir;
     }
     { std::lock_guard<std::mutex> l(cone_log_m_); cone_log_.reset(); }
+    stop_perf_log();
     RCLCPP_INFO(get_logger(), "manual recording saved: %s (%d frames)", dir.c_str(), frames);
     return {true, dir + " (" + std::to_string(frames) + " 프레임)"};
+  }
+
+  // 퍼포먼스 로그: StageStats에 들어오는 모든 기록(차선 지연·추론, 계획, 제어, YOLO, 깊이 대기, 카메라·IMU 도착 …)을 그대로 남긴다.
+  // t_end는 control.csv의 t와 같은 시계(now_sec). yolo_boxes는 ms 칸에 개수(개)가 들어간다
+  void start_perf_log(const std::string & dir) {
+    {
+      std::lock_guard<std::mutex> l(perf_m_);
+      perf_log_ = std::make_unique<std::ofstream>(dir + "/perf.csv");
+      usage_log_ = std::make_unique<std::ofstream>(dir + "/usage.csv");
+      if (!*perf_log_ || !*usage_log_) {
+        perf_log_.reset();
+        usage_log_.reset();
+        RCLCPP_WARN(get_logger(), "perf log: cannot write %s", dir.c_str());
+        return;
+      }
+      *perf_log_ << std::setprecision(10) << "t_end,stage,ms\n";
+      *usage_log_ << std::setprecision(10) << "t,cpu_percent,process_cpu_percent,mem_percent,gpu_percent\n";
+      perf_rows_ = 0;
+      perf_sysmon_.sample(acd::now_sec());   // 첫 표본의 CPU % 기준점
+    }
+    loop_->stats().set_sink([this](const std::string & stage, double start, double end) {
+      std::lock_guard<std::mutex> l(perf_m_);
+      if (!perf_log_) return;
+      *perf_log_ << end << ',' << stage << ',' << (end - start) * 1000.0 << '\n';
+      if (++perf_rows_ % 500 == 0) perf_log_->flush();
+    });
+  }
+
+  void stop_perf_log() {
+    loop_->stats().set_sink({});
+    std::lock_guard<std::mutex> l(perf_m_);
+    perf_log_.reset();
+    usage_log_.reset();
+  }
+
+  void log_perf_usage() {
+    std::lock_guard<std::mutex> l(perf_m_);
+    if (!usage_log_) return;
+    const double now = acd::now_sec();
+    const auto u = perf_sysmon_.sample(now);
+    *usage_log_ << now << ',' << u.cpu_percent << ',' << u.process_cpu_percent << ',' << u.mem_percent << ',';
+    if (u.gpu_percent) *usage_log_ << *u.gpu_percent;
+    *usage_log_ << '\n';
+    usage_log_->flush();
   }
 
   static void put_pts(std::ostream & o, const std::vector<acd::Vec2> & v, std::size_t max_n) {
@@ -1390,10 +1442,11 @@ private:
   }
 
   std::string record_status_json() {
+    const bool perf = perf_active();   // rec_m_ 밖에서 (락 중첩 없이)
     std::lock_guard<std::mutex> l(rec_m_);
     std::ostringstream s;
     s << "{\"active\":" << (rec_ ? "true" : "false") << ",\"dir\":\"" << json_escape(rec_ ? rec_dir_ : rec_last_) << "\",\"seconds\":"
-      << (rec_ ? acd::now_sec() - rec_t0_ : 0.0) << ",\"frames\":" << rec_frames_ << "}";
+      << (rec_ ? acd::now_sec() - rec_t0_ : 0.0) << ",\"frames\":" << rec_frames_ << ",\"perf\":" << (perf ? "true" : "false") << "}";
     return s.str();
   }
 
@@ -1473,6 +1526,10 @@ private:
   std::unique_ptr<std::ofstream> param_log_;   // 녹화 중 파라미터 변경 (rec_m_)
   rclcpp::Subscription<rcl_interfaces::msg::ParameterEvent>::SharedPtr param_events_sub_;
   std::string rec_dir_, rec_last_;
+  std::mutex perf_m_;   // 퍼포먼스 로그 (perf.csv, usage.csv)
+  std::unique_ptr<std::ofstream> perf_log_, usage_log_;
+  std::uint64_t perf_rows_{0};
+  acd::SystemMonitor perf_sysmon_;   // 텔레메트리용 sysmon_과 따로 (다른 스레드)
   double rec_t0_{0};
   int rec_frames_{0};
   bool cone_log_enabled_{true};
@@ -1497,7 +1554,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<line_detactor_msgs::msg::LaneResult>::SharedPtr lane_sub_, ir_lane_sub_;
-  rclcpp::TimerBase::SharedPtr watchdog_, telemetry_, setup_timer_;
+  rclcpp::TimerBase::SharedPtr watchdog_, telemetry_, setup_timer_, perf_usage_timer_;
   rclcpp::CallbackGroup::SharedPtr imu_group_, vehicle_group_, control_group_, status_group_, web_group_;
   OnSetParametersCallbackHandle::SharedPtr on_set_;
 };

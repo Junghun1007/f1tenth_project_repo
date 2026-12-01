@@ -197,6 +197,8 @@ IR 엔진 캐시는 `<모델>.ir_line_detactor.<방식>.engine`으로 따로 써
 - 웹 [● 녹화 시작]으로 수동 주행 녹화: `~/auto_control_data/manual/<시각>_<상황>/`
   - `python3 tools/analyze_manual.py <폴더>...` (사람이 지나간 빈틈·추천 여유)
   - `python3 tools/analyze_layout.py <폴더>` (정답 배치로 검출 위치 보정)
+  - 녹화 옆 [퍼포먼스 로그]를 켜면 `perf.csv`(웹 스테이지 표의 모든 단계 기록 한 줄씩: 차선 지연·추론, 계획, 제어, YOLO, 깊이 대기, 카메라·IMU 도착)와
+    `usage.csv`(1초마다 CPU·GPU·메모리)도 저장 → `python3 tools/analyze_perf.py <폴더>` (DRIVING 구간 단계별 p50/p90/p99, 기록 간격)
   - 계획 파라미터 맞추기: `cmake -S src/auto_control/test/host -B build/acd && cmake --build build/acd --target fit_planner`
     → `build/acd/fit_planner --fit ~/auto_control_data/manual/*`
 

@@ -564,8 +564,8 @@ function render() {
     $("cameraResetStatus").textContent = "카메라 시작 보정 완료";
   }
   if (f.record) {
-    $("btnRec").disabled = f.record.active; $("btnRecStop").disabled = !f.record.active; $("recLabel").disabled = f.record.active;
-    if (f.record.active) $("recStatus").textContent = `● 녹화 중 ${f.record.seconds.toFixed(0)} s · ${f.record.frames} 프레임`;
+    $("btnRec").disabled = f.record.active; $("btnRecStop").disabled = !f.record.active; $("recLabel").disabled = f.record.active; $("recPerf").disabled = f.record.active;
+    if (f.record.active) $("recStatus").textContent = `● 녹화 중 ${f.record.seconds.toFixed(0)} s · ${f.record.frames} 프레임${f.record.perf ? " · 퍼포먼스" : ""}`;
   }
   $("camPanel").hidden = !$("togCam").checked;
 
@@ -878,7 +878,7 @@ function bind() {
   });
   // 수동 주행 녹화: 사람이 달린 경로 + 같은 순간 계획기 경로·차선·콘을 남겨 파라미터를 찾는 데 쓴다
   $("btnRec").addEventListener("click", async () => {
-    const r = await post("/api/record/start", { label: $("recLabel").value });
+    const r = await post("/api/record/start", { label: $("recLabel").value, perf: $("recPerf").checked });
     $("recStatus").textContent = r.ok ? "녹화 중" : r.reason;
   });
   $("btnRecStop").addEventListener("click", async () => {

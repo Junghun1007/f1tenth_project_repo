@@ -5,12 +5,21 @@
 namespace auto_control::drive {
 
 void StageStats::record(const std::string & stage, double start, double end) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto & q = samples_[stage];
-  if (std::find(order_.begin(), order_.end(), stage) == order_.end()) order_.push_back(stage);
-  q.push_back({end, (end - start) * 1000.0});
-  while (q.size() > 1 && q.front().end < end - window_) q.pop_front();
-  if (q.size() > 4096) q.pop_front();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto & q = samples_[stage];
+    if (std::find(order_.begin(), order_.end(), stage) == order_.end()) order_.push_back(stage);
+    q.push_back({end, (end - start) * 1000.0});
+    while (q.size() > 1 && q.front().end < end - window_) q.pop_front();
+    if (q.size() > 4096) q.pop_front();
+  }
+  std::lock_guard<std::mutex> lock(sink_mutex_);   // 통계 락 밖: 파일 쓰기가 snapshot()을 막지 않게
+  if (sink_) sink_(stage, start, end);
+}
+
+void StageStats::set_sink(Sink sink) {
+  std::lock_guard<std::mutex> lock(sink_mutex_);
+  sink_ = std::move(sink);
 }
 
 std::vector<StageStats::Row> StageStats::snapshot(double now) const {

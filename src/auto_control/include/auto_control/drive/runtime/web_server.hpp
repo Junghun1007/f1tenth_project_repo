@@ -27,7 +27,7 @@ struct WebCallbacks {
   std::function<Reply(const std::string &)> mode;
   std::function<Reply(const std::map<std::string, double> &)> params;
   std::function<void(const std::string &)> heartbeat;
-  std::function<Reply(const std::string & label)> record_start;   // 수동 주행 녹화 시작 (label: 상황 이름)
+  std::function<Reply(const std::string & label, bool perf)> record_start;   // 주행 녹화 시작 (label: 상황 이름, perf: 단계별 연산 시간 로그도)
   std::function<Reply()> record_stop;
 };
 

@@ -100,7 +100,10 @@ void WebServer::routes() {
   s.Post("/api/record/start", [this, body](const httplib::Request & req, httplib::Response & res) {
     const auto j = body(req);
     const auto * l = j ? j->get("label") : nullptr;
-    send(res, cb_.record_start ? cb_.record_start(l && l->kind == JsonValue::String ? l->str : std::string("run")) : Reply{false, "unavailable"});
+    const auto * perf = j ? j->get("perf") : nullptr;
+    send(res, cb_.record_start ? cb_.record_start(l && l->kind == JsonValue::String ? l->str : std::string("run"),
+                                                  perf && perf->kind == JsonValue::Bool && perf->b)
+                               : Reply{false, "unavailable"});
   });
   s.Post("/api/record/stop", [this](const httplib::Request &, httplib::Response & res) {
     send(res, cb_.record_stop ? cb_.record_stop() : Reply{false, "unavailable"});
