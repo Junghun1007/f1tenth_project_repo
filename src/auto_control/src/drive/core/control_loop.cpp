@@ -485,6 +485,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     if (commit) lock_.refresh(blind_end);
     const auto * pin = commit ? lock_.pin() : nullptr;
     const bool was_avoiding = plan_.obstacle_active || plan_.mode == PlanMode::Free;
+    const auto previous_plan_pose = plan_pose_;
     if (experiment && !pin && cones.size() <= 1) {
       // The existing local cone sequence is already the reference for a dense group.
       const auto remembered = adaptive_.cones(pose_lane, now);
@@ -496,38 +497,44 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       }
     }
     if (recording) rec_cones_ = cones;
-    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), pin, commit ? &blind : nullptr);
-    if (experiment) {
-      if (!pin && blind.empty()) {
-        adaptive = adaptive_.plan(std::move(plan_), lane_, cones, pose_lane, speed_, steer_.angle(), now);
-        plan_ = std::move(adaptive.plan);
-      }
-      if (accepted) adaptive_.observe_lane(lane, pose_lane);
-    }
     plan_pose_ = pose_lane;
     double plan_time = lane_.capture_time;
+    bool corrected_boundary = false;
     if (rc_.boundary_return && (pin || !blind.empty())) boundary_return_.reset();
     if (boundary_pose && !pin && blind.empty()) {
       const double return_start = now_sec();
       std::vector<Vec2> approach;
-      // A retained plan may be expressed in an older capture frame.
+      approach.reserve(plan_.path_local.size());
       for (const auto & point : plan_.path_local) {
-        approach.push_back(to_local(to_world(point, pose_lane), *boundary_pose));
+        approach.push_back(to_local(to_world(point, previous_plan_pose), *boundary_pose));
       }
       auto params = s_.planner;
       params.wheelbase = rc_.wheelbase;
       params.max_steer_rad = rc_.steering.max_steer_rad;
       params.steer_rate_rad_s = s_.steering_rate_rad_s;
       const double deceleration = s_.lon.mode == 2 ? s_.lon.duty_only.planning_deceleration_mps2 : s_.planning_decel;
-      boundary = boundary_return_.plan(lane, approach, cones, *boundary_pose, speed_, steer_.angle(),
-        was_avoiding || plan_.obstacle_active || plan_.mode == PlanMode::Free, params, s_.control, deceleration);
-      if (boundary.plan) {
-        plan_ = std::move(*boundary.plan);
+      boundary = boundary_return_.observe(lane, *boundary_pose, approach, was_avoiding, params);
+      stats_.record("boundary_return", return_start, now_sec());
+      corrected_boundary = boundary.corrected.has_value() || boundary.uncertain;
+      const auto & input = boundary.corrected ? *boundary.corrected : (boundary.uncertain ? lane : lane_);
+      if (corrected_boundary) {
         plan_pose_ = *boundary_pose;
         plan_time = lane.capture_time;
+      }
+      plan_ = boundary_return_.plan(boundary, planner_, input, cones, plan_pose_, speed_, steer_.angle(),
+                                   params, s_.control, deceleration);
+      if (boundary.corrected && boundary.corrected->valid && plan_.rollout_ok && !boundary.uncertain) {
         last_lane_t_ = now;
       }
-      stats_.record("boundary_return", return_start, now_sec());
+    } else {
+      plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+    }
+    if (experiment && !corrected_boundary) {
+      if (!pin && blind.empty()) {
+        adaptive = adaptive_.plan(std::move(plan_), lane_, cones, pose_lane, speed_, steer_.angle(), now);
+        plan_ = std::move(adaptive.plan);
+      }
+      if (accepted) adaptive_.observe_lane(lane, pose_lane);
     }
     {   // 회피 경로 탐색(Frenet DP·롤아웃)만의 시간. 콘이 없으면 중앙선 추종이라 거의 0
       const double t_plan = now_sec();
@@ -537,7 +544,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       std::vector<Vec2> sl;
       sl.reserve(plan_.path_local.size());
       for (const auto & q : plan_.path_local) {
-        const auto point = boundary.plan ? to_local(to_world(q, plan_pose_), pose_lane) : q;
+        const auto point = corrected_boundary ? to_local(to_world(q, plan_pose_), pose_lane) : q;
         sl.push_back(project_sl(point, lane_f_));
       }
       lock_.set_last_plan(std::move(sl));
