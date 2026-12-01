@@ -5,7 +5,6 @@
 #include <cmath>
 #include <functional>
 #include <limits>
-#include <map>
 #include <memory>
 #include <queue>
 #include <stdexcept>
@@ -72,54 +71,94 @@ Path tangents(const Path & p, int half_window)
 }
 
 // Metric spatial bins keep clearance and graph-neighbor queries local.
+// Bins are stored densely (CSR) over the occupied key range and visited in the
+// same order as before, so results, neighbor order and profile counts match.
 class SpatialIndex
 {
 public:
   SpatialIndex(const Path & points, double cell) : points_(points), cell_(cell)
   {
-    for (int i = 0; i < static_cast<int>(points_.size()); ++i) {bins_[key(points_[i])].push_back(i);}
+    if (points_.empty()) {return;}
+    std::vector<std::pair<int, int>> keys(points_.size());
+    int x1 = std::numeric_limits<int>::min();
+    int y1 = std::numeric_limits<int>::min();
+    x0_ = y0_ = std::numeric_limits<int>::max();
+    for (std::size_t i = 0; i < points_.size(); ++i) {
+      keys[i] = key(points_[i]);
+      x0_ = std::min(x0_, keys[i].first);
+      x1 = std::max(x1, keys[i].first);
+      y0_ = std::min(y0_, keys[i].second);
+      y1 = std::max(y1, keys[i].second);
+    }
+    nx_ = x1 - x0_ + 1;
+    ny_ = y1 - y0_ + 1;
+    start_.assign(static_cast<std::size_t>(nx_) * ny_ + 1U, 0);
+    for (const auto & k : keys) {++start_[bin(k.first, k.second) + 1U];}
+    for (std::size_t b = 1; b < start_.size(); ++b) {start_[b] += start_[b - 1U];}
+    ids_.resize(points_.size());
+    auto fill = start_;
+    for (int i = 0; i < static_cast<int>(points_.size()); ++i) {
+      ids_[fill[bin(keys[i].first, keys[i].second)]++] = i;
+    }
   }
   std::vector<int> nearby(const Point & p, double radius) const
   {
     std::vector<int> ids;
-    const auto lo = key(p - Point(radius, radius));
-    const auto hi = key(p + Point(radius, radius));
-    for (int y = lo.second; y <= hi.second; ++y) {
-      for (int x = lo.first; x <= hi.first; ++x) {
-        const auto found = bins_.find({x, y});
-        if (found == bins_.end()) {continue;}
-        for (int id : found->second) {
-          if (norm(points_[id] - p) <= radius) {ids.push_back(id);}
-        }
-      }
-    }
+    visit(p, radius, [&](int id) {
+        if (within(points_[id] - p, radius)) {ids.push_back(id);}
+        return true;
+      });
     return ids;
   }
   bool clear(const Point & p, double radius, ProcessingProfile * profile) const
   {
     if (profile) {profile->add(ProfileCounter::clearance_queries);}
+    return visit(p, radius, [&](int id) {
+        if (profile) {profile->add(ProfileCounter::clearance_pixel_tests);}
+        return !within(points_[id] - p, radius);
+      });
+  }
+private:
+  // Same decision as norm(d) <= r. Squared distance decides except within a
+  // tiny relative band around r, where the original hypot comparison is used.
+  static bool within(const Point & d, double r)
+  {
+    const double d2 = d.x * d.x + d.y * d.y;
+    const double r2 = r * r;
+    if (d2 < r2 * (1.0 - 1e-12)) {return true;}
+    if (d2 > r2 * (1.0 + 1e-12)) {return false;}
+    return norm(d) <= r;
+  }
+  template<class Visitor>
+  bool visit(const Point & p, double radius, Visitor && f) const
+  {
+    if (points_.empty()) {return true;}
     const auto lo = key(p - Point(radius, radius));
     const auto hi = key(p + Point(radius, radius));
-    for (int y = lo.second; y <= hi.second; ++y) {
-      for (int x = lo.first; x <= hi.first; ++x) {
-        const auto found = bins_.find({x, y});
-        if (found == bins_.end()) {continue;}
-        for (int id : found->second) {
-          if (profile) {profile->add(ProfileCounter::clearance_pixel_tests);}
-          if (norm(points_[id] - p) <= radius) {return false;}
+    const int y_end = std::min(hi.second, y0_ + ny_ - 1);
+    const int x_end = std::min(hi.first, x0_ + nx_ - 1);
+    for (int y = std::max(lo.second, y0_); y <= y_end; ++y) {
+      for (int x = std::max(lo.first, x0_); x <= x_end; ++x) {
+        const std::size_t b = bin(x, y);
+        for (int k = start_[b]; k < start_[b + 1U]; ++k) {
+          if (!f(ids_[k])) {return false;}
         }
       }
     }
     return true;
   }
-private:
+  std::size_t bin(int x, int y) const
+  {
+    return static_cast<std::size_t>(y - y0_) * nx_ + static_cast<std::size_t>(x - x0_);
+  }
   std::pair<int, int> key(const Point & p) const
   {
     return {static_cast<int>(std::floor(p.x / cell_)), static_cast<int>(std::floor(p.y / cell_))};
   }
   const Path & points_;
   double cell_;
-  std::map<std::pair<int, int>, std::vector<int>> bins_;
+  int x0_{0}, y0_{0}, nx_{0}, ny_{0};
+  std::vector<int> start_, ids_;
 };
 
 struct Geometry

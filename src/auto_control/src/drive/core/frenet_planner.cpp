@@ -54,27 +54,37 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
     const bool pin_here = pinned && ss[i] <= pin->end_s;
     const double pin_l = pin_here ? interp(ss[i], pin->s, pin->l) : 0.0;
     const double pin_tol = pin_here ? pin->tol + pin_off0 * std::max(0.0, 1.0 - ss[i] / 0.5) : 0.0;
+    // 차선 안 모드는 lane_tolerance, 차선 밖 모드도 free_max_excess까지만 (이미 나가 있으면 복귀 거리에 걸쳐 허용)
+    const double tol = (lane_hard ? p.lane_tolerance : p.free_max_excess) + cur_excess * std::max(0.0, 1.0 - ss[i] / p.lane_return_distance);
     for (int a = 0; a < nl; ++a) {   // pred
       if (cost[a] >= kInf) continue;   // 도달 불가능한 이전 노드: 아래 최소 탐색에서도 건너뜀
       const double prev_l = L[a];
       const double pprev = i >= 2 ? L[back[std::size_t(i - 1) * nl + a]] : l0 + hist_slope * (-ds);
+      const double rear_prev = rear[std::size_t(i - 1) * nl + a];
       for (int b = std::max(0, a - win); b <= std::min(nl - 1, a + win); ++b) {  // new: 기울기 한계 안쪽만
         const double new_l = L[b];
         const std::size_t idx = std::size_t(a) * nl + b;
+        // 무한 비용 쌍은 값싼 판정부터 걸러 나머지 계산을 생략한다. 유한 비용 쌍의 비용은 예전과 같은 순서로 더하므로
+        // 최적 경로는 비트 단위로 같다 (무한 비용 쌍은 어느 노드의 최솟값도 되지 못함)
         if (pin_here && std::abs(new_l - pin_l) > pin_tol) { node[idx] = kInf; continue; }
-        // 결과가 어차피 무한 비용인 쌍은 계산 생략 (기울기 한계 초과, 도달 불가능한 이전 노드). 최적 경로는 그대로
-        if (cost[a] >= kInf || std::abs(new_l - prev_l) > 1.2 * ds) { node[idx] = kInf; continue; }
+        if (std::abs(new_l - prev_l) > 1.2 * ds) { node[idx] = kInf; continue; }
+        // 곡률·기울기 한계는 격자 값만으로 정해진다: 뒷차축 적분·삼각함수·콘 검사 전에 판정 (후보 대부분이 여기서 탈락)
+        const double curv = (new_l - 2 * prev_l + pprev) / (ds * ds);
+        const double slope = (new_l - prev_l) / ds;
+        if (std::abs(curv) > p.max_curvature || std::abs(slope) > 1.2) { node[idx] = kInf; continue; }
         // 뒷차축을 앞차축에 끌려가는 곡선(tractrix)으로 적분 (유한 비용 쌍만 필요)
-        double r = rear[std::size_t(i - 1) * nl + a];
+        double r = rear_prev;
         for (int m = 1; m <= n_sub; ++m) {
           const double lf = prev_l + (new_l - prev_l) * (double(m) / n_sub);
           r = r + (lf - r) * (ds / n_sub) / p.wheelbase;
         }
         lr[idx] = r;
-        const double curv = (new_l - 2 * prev_l + pprev) / (ds * ds);
         const double yaw = std::atan2(new_l - r, p.wheelbase);
         const double cs = std::cos(yaw), sn = std::sin(yaw);
         const double cy = new_l + sn * center_off, cx = ss[i] + cs * center_off;
+        const double edge = std::abs(cy) + std::abs(sn) * hl + cs * hw;
+        const double excess = std::max(0.0, edge - p.lane_half);
+        if (excess > tol) { node[idx] = kInf; continue; }   // 차선 이탈 한계: 콘 검사 전에
         double nd = 0.0;
         if (!sel.empty()) {
           double gmin = std::numeric_limits<double>::infinity(), pen = 0.0;
@@ -87,22 +97,14 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
             pen += e * e;
             gmin = std::min(gmin, g);
           }
+          if (gmin < hard) { node[idx] = kInf; continue; }
           nd += p.w_obstacle * pen;
-          if (gmin < hard) nd = kInf;
         }
-        const double edge = std::abs(cy) + std::abs(sn) * hl + cs * hw;
-        const double excess = std::max(0.0, edge - p.lane_half);
         const double q = std::min(excess, p.lane_quad_cap);
         nd += p.w_lane * q * q + w_lin * excess;
-        // 차선 안 모드는 lane_tolerance, 차선 밖 모드도 free_max_excess까지만 (이미 나가 있으면 복귀 거리에 걸쳐 허용)
-        const double tol = (lane_hard ? p.lane_tolerance : p.free_max_excess) + cur_excess * std::max(0.0, 1.0 - ss[i] / p.lane_return_distance);
-        if (excess > tol) nd = kInf;
         nd += p.w_offset * (new_l - ld) * (new_l - ld) * ds;
-        const double slope = (new_l - prev_l) / ds;
         nd += p.w_slope * slope * slope * ds;
         nd += p.w_curvature * curv * curv * ds;
-        if (std::abs(curv) > p.max_curvature) nd = kInf;
-        if (std::abs(slope) > 1.2) nd = kInf;
         node[idx] = nd;
       }
     }
