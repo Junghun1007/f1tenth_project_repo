@@ -310,6 +310,7 @@ void ControlLoop::on_refit_done(bool ok, const std::string & reason, double t) {
 void ControlLoop::clear_lane_path() {
   lane_ = {};
   adaptive_.clear_lane();
+  boundary_return_.reset();
   accepted_lane_pose_.reset();
   lane_departure_ = {};
   planner_.reset();
@@ -321,6 +322,7 @@ void ControlLoop::clear_lane_path() {
 void ControlLoop::clear_memories() {
   memory_.clear();
   adaptive_.clear();
+  boundary_return_.reset();
   lane_mem_.clear();
   lane_mem_view_.clear();
   lock_.clear();
@@ -408,7 +410,10 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
   const bool recording = on_record && recording_.load(std::memory_order_relaxed);
   if (s_.memory_mode == 0) integrate_detections();
   const bool source_changed = lane_source_ != source;
-  if (source_changed) adaptive_.clear();
+  if (source_changed) {
+    adaptive_.clear();
+    boundary_return_.reset();
+  }
   lane_source_ = source;
   const auto & active_lane = source == LaneSource::IR ? s_.ir_lane : s_.rgb_lane;
   if (!active_lane.connection_enabled || !active_lane.centerline_enabled) {
@@ -462,6 +467,11 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
   }
   bool have_path = false;
   AdaptivePlan adaptive;
+  BoundaryReturnResult boundary;
+  const bool allow_boundary = rc_.boundary_return && source == LaneSource::RGB && !obstacles_suspended_ &&
+    sm_.state() == DriveState::Driving;
+  const auto boundary_pose = allow_boundary ? odom_pose_at(lane.capture_time, kLanePoseToleranceSec) : std::nullopt;
+  if (rc_.boundary_return && !allow_boundary) boundary_return_.reset();
   if (lane_.valid) {
     const auto observed_pose = accepted_lane_pose_ ? accepted_lane_pose_ : odom_pose_at(lane_.capture_time);
     const auto pose_lane = observed_pose ? *observed_pose : odom_pose();
@@ -474,6 +484,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       observed_pose && (!source_changed || accepted);
     if (commit) lock_.refresh(blind_end);
     const auto * pin = commit ? lock_.pin() : nullptr;
+    const bool was_avoiding = plan_.obstacle_active || plan_.mode == PlanMode::Free;
     if (experiment && !pin && cones.size() <= 1) {
       // The existing local cone sequence is already the reference for a dense group.
       const auto remembered = adaptive_.cones(pose_lane, now);
@@ -493,6 +504,31 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       }
       if (accepted) adaptive_.observe_lane(lane, pose_lane);
     }
+    plan_pose_ = pose_lane;
+    double plan_time = lane_.capture_time;
+    if (rc_.boundary_return && (pin || !blind.empty())) boundary_return_.reset();
+    if (boundary_pose && !pin && blind.empty()) {
+      const double return_start = now_sec();
+      std::vector<Vec2> approach;
+      // A retained plan may be expressed in an older capture frame.
+      for (const auto & point : plan_.path_local) {
+        approach.push_back(to_local(to_world(point, pose_lane), *boundary_pose));
+      }
+      auto params = s_.planner;
+      params.wheelbase = rc_.wheelbase;
+      params.max_steer_rad = rc_.steering.max_steer_rad;
+      params.steer_rate_rad_s = s_.steering_rate_rad_s;
+      const double deceleration = s_.lon.mode == 2 ? s_.lon.duty_only.planning_deceleration_mps2 : s_.planning_decel;
+      boundary = boundary_return_.plan(lane, approach, cones, *boundary_pose, speed_, steer_.angle(),
+        was_avoiding || plan_.obstacle_active || plan_.mode == PlanMode::Free, params, s_.control, deceleration);
+      if (boundary.plan) {
+        plan_ = std::move(*boundary.plan);
+        plan_pose_ = *boundary_pose;
+        plan_time = lane.capture_time;
+        last_lane_t_ = now;
+      }
+      stats_.record("boundary_return", return_start, now_sec());
+    }
     {   // 회피 경로 탐색(Frenet DP·롤아웃)만의 시간. 콘이 없으면 중앙선 추종이라 거의 0
       const double t_plan = now_sec();
       stats_.record("plan", t_plan, t_plan + plan_.compute_ms * 1e-3);
@@ -500,35 +536,37 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     if (commit && lane_f_valid_) {   // 다음 고정에 쓸 이번 경로 (s, l)
       std::vector<Vec2> sl;
       sl.reserve(plan_.path_local.size());
-      for (const auto & q : plan_.path_local) sl.push_back(project_sl(q, lane_f_));
+      for (const auto & q : plan_.path_local) {
+        const auto point = boundary.plan ? to_local(to_world(q, plan_pose_), pose_lane) : q;
+        sl.push_back(project_sl(point, lane_f_));
+      }
       lock_.set_last_plan(std::move(sl));
     }
-    plan_pose_ = pose_lane;
     {   // 차량 추종: 새 검출 차량을 경로 시각으로 옮겨(바퀴 이동 거리만큼 앞쪽을 뺌) 앞차 갱신
-      const double d_lane = odom_distance_at(lane_.capture_time).value_or(odom_distance());
+      const double d_lane = odom_distance_at(plan_time).value_or(odom_distance());
       std::vector<ConeObservation> vehicles;
       if (new_det_) {
         const double shift = d_lane - new_vehicles_dist_;
         for (auto v : new_vehicles_) { v.center.x -= shift; v.front.x -= shift; vehicles.push_back(v); }
       }
-      lead_.update(plan_.path_local, vehicles, new_det_, lane_.capture_time, d_lane, speed_, new_det_complete_);
+      lead_.update(plan_.path_local, vehicles, new_det_, plan_time, d_lane, speed_, new_det_complete_);
       new_det_ = false;
       // 신호등 정지: 이번에 새로 들어온 차선 결과의 정지선만 관측으로 (재사용한 lane_은 NaN)
       stop_line_raw_m_ = accepted ? lane_.stop_line_m : std::numeric_limits<double>::quiet_NaN();
-      stop_line_raw_t_ = lane_.capture_time;
-      traffic_.update(stop_line_raw_m_, lane_.capture_time, d_lane, speed_);
+      stop_line_raw_t_ = plan_time;
+      traffic_.update(stop_line_raw_m_, plan_time, d_lane, speed_);
     }
     // 계획 자세 → 현재 자세로 옮겨 제어 (IMU 도착 지연만큼 now까지 외삽)
     const Pose2 now_pose = odom_pose_now(now);
     control_path_.clear();
-    for (const auto & q : plan_.path_local) control_path_.push_back(to_local(to_world(q, pose_lane), now_pose));
+    for (const auto & q : plan_.path_local) control_path_.push_back(to_local(to_world(q, plan_pose_), now_pose));
     have_path = control_path_.size() >= 2;
   }
   stats_.record("memory_plan", t0, now_sec());
-  if (recording && lane.valid && (!check_departure || observation_pose)) {
+  if (recording && ((lane.valid && (!check_departure || observation_pose)) || (boundary_pose && boundary.side))) {
     RecordFrame r;
     r.t = lane.capture_time;
-    r.pose = observation_pose.value_or(plan_pose_);
+    r.pose = boundary_pose.value_or(observation_pose.value_or(plan_pose_));
     r.speed = speed_;
     r.yaw_rate = last_yaw_rate_.load(std::memory_order_relaxed);
     r.state = state_name(sm_.state());
@@ -538,7 +576,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     r.rollout_ok = plan_.rollout_ok;
     r.obstacle_active = plan_.obstacle_active;
     r.plan_path = plan_.path_local;
-    if (check_departure && !accepted) {
+    if (boundary_pose || (check_departure && !accepted)) {
       for (auto & point : r.plan_path) point = to_local(to_world(point, plan_pose_), r.pose);
     }
     r.cones_world = rec_cones_;
@@ -546,6 +584,8 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     r.adaptive_near_m = adaptive.near_m;
     r.adaptive_far_m = adaptive.far_m;
     r.adaptive_reference = adaptive.restored_reference;
+    r.boundary_return_side = boundary.side;
+    r.boundary_return_decision = boundary.decision;
     on_record(r);
   }
   return control_step(now, have_path);
@@ -648,7 +688,12 @@ StepOutput ControlLoop::control_step(double now, bool have_path) {
 std::pair<bool, std::string> ControlLoop::request_start(double now) {
   std::lock_guard<std::mutex> l(m_);
   auto res = sm_.request_start(readiness(now), now);
-  if (res.first) { lon_.reset(); steer_.reset(); last_request_t_ = -1e9; }
+  if (res.first) {
+    lon_.reset();
+    steer_.reset();
+    boundary_return_.reset();
+    last_request_t_ = -1e9;
+  }
   return res;
 }
 void ControlLoop::request_stop(const std::string & reason, double now) { std::lock_guard<std::mutex> l(m_); sm_.request_stop(reason, now); }

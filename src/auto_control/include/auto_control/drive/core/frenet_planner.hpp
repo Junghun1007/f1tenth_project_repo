@@ -29,6 +29,7 @@ struct PlannerParams {
   // 녹화 재생에서는 늘린 길로 콘을 계산하면 오히려 막힘이 늘었다 (코너 끝 fallback 41→69~75) → 실차 시험용
   double forward_extension{0.0}, beyond_end_margin{0.1};
   bool allow_free{true}, require_rollout{false};  // Per-search gates for the adaptive planner.
+  bool force_search{false};  // Start a return path at the actual lateral offset even without nearby cones.
   double cone_half{0.065};
   // 차량
   double wheelbase{0.33}, length{0.50}, width{0.30}, rear_overhang{0.12};

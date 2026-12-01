@@ -13,6 +13,7 @@
 #include "auto_control/drive/copied/control_core.hpp"
 #include "auto_control/drive/core/drive_state.hpp"
 #include "auto_control/drive/core/adaptive_avoidance.hpp"
+#include "auto_control/drive/core/boundary_return.hpp"
 #include "auto_control/drive/core/lane_input.hpp"
 #include "auto_control/drive/core/corner_planner.hpp"
 #include "auto_control/drive/core/lane_memory.hpp"
@@ -39,6 +40,7 @@ struct RuntimeConfig {   // 재시작해야 바뀌는 값 (ROS 파라미터)
   double path_min_span_m{0.3}, path_max_gap_m{0.25}, geometry_window_m{0.12};
   double handover_request_period_sec{0.2};
   bool adaptive_avoidance{false};
+  bool boundary_return{false};
 };
 
 struct AttitudeInfo { bool ok{false}; double height_m{0}, roll_deg{0}, pitch_down_deg{0}; std::string status{"WAITING"}; std::string message; };
@@ -79,6 +81,8 @@ struct RecordFrame {
   const char * adaptive_decision{"inactive"};
   double adaptive_near_m{0}, adaptive_far_m{0};
   bool adaptive_reference{false};
+  int boundary_return_side{0};
+  const char * boundary_return_decision{"inactive"};
 };
 
 // 녹화 중 제어 주기마다 한 줄 (control.csv): 종방향 명령·속도 상한·신호등·정지선 상태 (감속도·정차 위치 분석용)
@@ -194,6 +198,7 @@ private:
   bool new_det_{false}, new_det_complete_{true};
   AvoidancePlanner planner_;
   AdaptiveAvoidance adaptive_;
+  BoundaryReturn boundary_return_;
   Odometry odom_;
   LongitudinalController lon_;
   SteeringFilter steer_;

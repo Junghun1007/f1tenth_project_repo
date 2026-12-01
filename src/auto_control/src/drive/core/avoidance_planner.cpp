@@ -67,7 +67,7 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   // 차체 반폭 + 권장 여유 + 콘 반폭 + activation_margin 안. 그 밖의 콘은 비용이 0이라 계획해도 중앙선과 같은 결과
   // (예전: 차선 중앙선 ±(차선 반폭 + 허용 이탈 + 권장 여유 + …) ≈ 0.62 m → 코너에서 차선 밖 콘에도 계획이 켜졌다)
   const double reach = p_.width / 2 + p_.soft_clearance + p_.cone_half + p_.activation_margin;
-  bool near = false;
+  bool near = p_.force_search;
   for (const auto & c : cones_sl) {
     if (c.x <= -0.6 || c.x >= s_end + 0.3) continue;
     const double ld = l_des.s.empty() ? 0.0 : interp(c.x, l_des.s, l_des.l);

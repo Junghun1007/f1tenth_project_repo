@@ -80,6 +80,30 @@ RGB 차선에서 최근 2초 안에 관측한 차선과 현재 경계 중 방향
 `adaptive_near_m`과 `adaptive_far_m`, 관측 차선 연결 여부 `adaptive_reference`가 추가됩니다.
 시뮬레이터의 전체 로그 복원과 달리 실행 시점까지 실제로 받은 관측만 사용합니다.
 
+### 이탈 경계로 복귀
+
+`boundary_return:=true`로 RGB 차선에서 실험 기능을 켭니다. 기본값은 `false`이며,
+명시적으로 끄려면 `boundary_return:=false`를 지정합니다.
+
+```bash
+ros2 launch vehicle_bringup auto_drive.launch.py \
+  tunnel_enabled:=true \
+  tunnel_valid_handover:=true \
+  corner_plan:=false \
+  speed_mps:=1.5 \
+  min_speed_mps:=0.9 \
+  erpm_source:=can \
+  boundary_return:=true
+```
+
+이탈한 경계와 한 쌍으로 확인한 반대쪽 경계를 월드 좌표로 따로 추적합니다. 이탈 경계가
+다시 관측되면 그 안쪽으로 들어가는 경로를 계산하고, 콘 충돌 검사와 앞뒤 차축의 복귀
+조건을 통과한 후보를 적용합니다. 반대 경계만 이어지면 이탈 방향을 기억하며 기존 계획을
+사용합니다. IR과 활성 경로 고정 구간에서는 기존 계획을 사용합니다.
+
+활성 상태의 `frames.csv`에 `boundary_return_side`(왼쪽 1, 오른쪽 -1)와
+`boundary_return_decision`이 기록됩니다.
+
 ## 출발
 
 1. 차를 평평한 바닥에 세운 채 실행 → bev_processor가 카메라 자세를 측정(점검 영역 "카메라 자세 PASS")
