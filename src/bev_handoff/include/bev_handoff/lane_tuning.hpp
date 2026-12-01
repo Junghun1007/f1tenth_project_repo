@@ -49,13 +49,13 @@
 
 #define BEV_LANE_CORNER_SETTINGS(X) \
   X(bool, corner_outer_enabled, corner_outer_enabled, "코너 바깥 차선 반영", "", 0, 1, true, true) \
-  X(double, corner_outer_weight, corner_outer_weight, "형상 반영 최대 비중", "", 0, 1, .85, 1.) \
+  X(double, corner_outer_weight, corner_outer_weight, "형상 반영 최대 비중", "", 0, 1, .85, .3) \
   X(double, corner_outer_min_turn_deg, corner_outer_min_turn_deg, "반영 시작 회전각", "°", 1, 35, 8., 8.) \
   X(double, corner_outer_full_turn_deg, corner_outer_full_turn_deg, "최대 반영 회전각", "°", 2, 90, 25., 25.) \
   X(double, corner_outer_window_m, corner_outer_window_m, "바깥 차선 회전각 평가 범위", "m", .15, 2, .60, .60) \
   X(double, corner_outer_tangent_window_m, corner_outer_tangent_window_m, "바깥 차선 접선 추정 범위", "m", .03, .8, .15, .15) \
   X(double, corner_outer_min_length_m, corner_outer_min_length_m, "바깥 차선 최소 관측 길이", "m", .05, 1, .30, .30) \
-  X(double, corner_outward_offset_m, corner_outward_offset_m, "코너 바깥쪽 이동량", "m", 0, .25, 0., .08) \
+  X(double, corner_outward_offset_m, corner_outward_offset_m, "코너 바깥쪽 이동량", "m", 0, .25, 0., .03) \
   X(double, corner_entry_distance_m, corner_entry_distance_m, "코너 진입 거리", "m", 0, 5, 2.2, 2.2) \
   X(double, corner_entry_full_offset_m, corner_entry_full_offset_distance_m, "최대 이동 시작 거리", "m", 0, 5, .6, .6)
 

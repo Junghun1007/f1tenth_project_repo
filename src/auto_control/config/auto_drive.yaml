@@ -230,13 +230,13 @@
     ir_lane.max_samples: 2000.0
     ir_lane.centerline_line_width_px: 2.0
     ir_lane.corner_outer_enabled: 1.0
-    ir_lane.corner_outer_weight: 1.0
+    ir_lane.corner_outer_weight: 0.3
     ir_lane.corner_outer_min_turn_deg: 8.0
     ir_lane.corner_outer_full_turn_deg: 25.0
     ir_lane.corner_outer_window_m: 0.6
     ir_lane.corner_outer_tangent_window_m: 0.15
     ir_lane.corner_outer_min_length_m: 0.3
-    ir_lane.corner_outward_offset_m: 0.08
+    ir_lane.corner_outward_offset_m: 0.03
     ir_lane.corner_entry_distance_m: 2.2
     ir_lane.corner_entry_full_offset_m: 0.6
     ir_lane.smoothing_enabled: 1.0
