@@ -171,9 +171,6 @@ public:
     const auto share = ament_index_cpp::get_package_share_directory("auto_control");
     const auto mode = declare_parameter<std::string>("mode", "drive");
     if (mode != "detect" && mode != "drive") throw std::invalid_argument("mode must be detect or drive");
-    rcl_interfaces::msg::ParameterDescriptor startup_only;
-    startup_only.read_only = true;
-    rc_.rear_cone_memory = declare_parameter<bool>("rear_cone_memory", false, startup_only);
     rc_.wheelbase = declare_parameter<double>("vehicle.wheelbase_m", 0.33);
     rc_.wheel_diameter_m = declare_parameter<double>("vehicle.wheel_diameter_m", 0.1095);
     rc_.motor_pole_pairs = int(declare_parameter<int>("vehicle.motor_pole_pairs", 2));
@@ -1259,8 +1256,7 @@ private:
       m << "{\"label\":\"" << label << "\",\"started\":\"" << time_string("%Y-%m-%d %H:%M:%S") << "\",\"camera_x\":" << camera_x
         << ",\"wheelbase\":" << rc_.wheelbase << ",\"vehicle_length\":" << registry_.get("plan.vehicle_length_m")
         << ",\"vehicle_width\":" << registry_.get("plan.vehicle_width_m") << ",\"rear_overhang\":" << registry_.get("plan.vehicle_rear_overhang_m")
-        << ",\"cone_size\":" << registry_.get("object.cone_size_m") << ",\"memory_mode\":"
-        << (rc_.rear_cone_memory ? acd::kRearConeMemoryMode : registry_.get("memory.mode")) << "}\n";
+        << ",\"cone_size\":" << registry_.get("object.cone_size_m") << ",\"memory_mode\":" << registry_.get("memory.mode") << "}\n";
     }
     open_cone_log(dir, "cone_obs.csv");
     if (param_dump_thread_.joinable()) param_dump_thread_.join();   // 직전 녹화의 덤프가 아직 돌고 있으면 끝날 때까지

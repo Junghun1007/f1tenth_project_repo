@@ -42,7 +42,7 @@ ControlLoop::ControlLoop(DriveMode mode, const RuntimeConfig & rc)
 
 void ControlLoop::apply_settings(const Settings & s) {
   std::lock_guard<std::mutex> l(m_);
-  if (!rc_.rear_cone_memory && s.memory_mode != s_.memory_mode) clear_memories();
+  if (s.memory_mode != s_.memory_mode) clear_memories();   // 방식을 바꾸면 두 기억 모두 새로 시작
   const auto & active_lane = lane_source_ == LaneSource::IR ? s.ir_lane : s.rgb_lane;
   if (!active_lane.connection_enabled || !active_lane.centerline_enabled) {
     clear_lane_path();
@@ -247,9 +247,6 @@ bool ControlLoop::activate_detector(std::uint64_t generation, bool require_stand
   detector_generation_ = generation;
   pending_det_.reset();
   last_det_ = {};
-  rear_cones_.clear();
-  rear_cones_view_.clear();
-  if (rc_.rear_cone_memory) planner_.reset();
   latest_sl_.clear();
   new_vehicles_.clear();
   new_det_ = false;
@@ -302,9 +299,6 @@ void ControlLoop::clear_lane_path() {
 
 void ControlLoop::clear_memories() {
   memory_.clear();
-  rear_cones_.clear();
-  rear_cones_view_.clear();
-  if (rc_.rear_cone_memory) last_det_ = {};
   lane_mem_.clear();
   lane_mem_view_.clear();
   lock_.clear();
@@ -334,24 +328,13 @@ void ControlLoop::integrate_detections() {
   DetectionFrame f = std::move(*pending_det_);
   pending_det_.reset();
   // 위치는 깊이 영상으로 계산하므로 차 자세도 깊이 촬영 시각으로 (RGB 시각과 최대 한 프레임 다름 → 회전 중 옆으로 어긋남)
-  double t_pose = (f.depth_time > 0 ? f.depth_time : f.capture_time) + s_.obs_time_offset_s;
+  const double t_pose = (f.depth_time > 0 ? f.depth_time : f.capture_time) + s_.obs_time_offset_s;
   auto pose = odom_pose_at(t_pose);
-  if (!pose) {
-    if (rc_.rear_cone_memory) t_pose = f.capture_time;
-    pose = odom_pose_at(f.capture_time);
-  }
+  if (!pose) pose = odom_pose_at(f.capture_time);
   if (!pose) { ++dropped_; return; }   // 오도메트리 이력 밖(너무 오래됨·미래) → 위치를 믿을 수 없음
   if (!f.depth_valid) return;          // 깊이 없는 프레임은 관측으로 치지 않음 (기억 콘을 놓침으로 세지 않음)
-  if (rc_.rear_cone_memory && f.capture_time < last_det_.capture_time) return;
   last_det_ = f;
-  std::vector<ConeObservation> vehicle_observations;
-  if (rc_.rear_cone_memory) {
-    rear_cones_.observe(*pose, f.capture_time, f.cones, memory_.params());
-    // Vehicle avoidance keeps its existing world memory independently of the cone experiment.
-    for (const auto & observation : f.cones) if (observation.class_id != 0) vehicle_observations.push_back(observation);
-  }
-  const auto cones = obstacle_cells(rc_.rear_cone_memory ? vehicle_observations : f.cones, s_.cone_size_m,
-                                   s_.avoid_vehicles && !s_.lead.enabled);
+  const auto cones = obstacle_cells(f.cones, s_.cone_size_m, s_.avoid_vehicles && !s_.lead.enabled);
   remember_vehicles(f, odom_distance_at(f.capture_time));
   const auto cam = rc_.camera;
   const double cone = s_.cone_size_m;
@@ -363,28 +346,23 @@ void ControlLoop::integrate_detections() {
     for (const auto & w : centers) local.push_back(to_local(w, p));
     return expected_visible(local, cam, cone);
   }, on_cone_log ? &ids : nullptr);
-  if (on_cone_log) {
+  if (on_cone_log && !cones.empty() && ids.size() == cones.size()) {
     std::vector<ConeLogRow> rows;
-    const auto record = [&](const ConeObservation & c, std::uint32_t id) {
+    rows.reserve(cones.size());
+    for (std::size_t i = 0; i < cones.size(); ++i) {
+      const auto & c = cones[i];
       ConeLogRow r;
       r.t_rgb = f.capture_time; r.t_depth = f.depth_time; r.t_pose = t_pose;
-      r.id = id; r.class_id = c.class_id;
+      r.id = ids[i]; r.class_id = c.class_id;
       r.local_x = c.center.x; r.local_y = c.center.y; r.front_x = c.front.x; r.front_y = c.front.y; r.range = c.range; r.bearing = c.bearing;
       r.pose_x = pose->x; r.pose_y = pose->y; r.pose_yaw = pose->yaw;
       r.speed = speed_; r.yaw_rate = last_yaw_rate_.load(std::memory_order_relaxed); r.gyro_bias = gyro_bias_.load(std::memory_order_relaxed);
       const Vec2 w = to_world(c.center, *pose);
       r.world_x = w.x; r.world_y = w.y;
-      if (const auto * tr = memory_.find(id)) { r.mem_x = tr->world.x; r.mem_y = tr->world.y; r.hits = tr->hits; }
-      else if (id == 0) { r.mem_x = w.x; r.mem_y = w.y; r.hits = 1; }  // 최신 프레임의 미추적 관측
+      if (const auto * tr = memory_.find(ids[i])) { r.mem_x = tr->world.x; r.mem_y = tr->world.y; r.hits = tr->hits; }
       rows.push_back(r);
-    };
-    if (ids.size() == cones.size()) {
-      for (std::size_t i = 0; i < cones.size(); ++i) record(cones[i], ids[i]);
     }
-    if (rc_.rear_cone_memory) {
-      for (const auto & observation : f.cones) if (observation.class_id == 0) record(observation, 0);
-    }
-    if (!rows.empty()) on_cone_log(rows);
+    on_cone_log(rows);
   }
 }
 
@@ -406,7 +384,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
   std::lock_guard<std::mutex> l(m_);
   const double t0 = now_sec();
   const bool recording = on_record && recording_.load(std::memory_order_relaxed);
-  if (rc_.rear_cone_memory || s_.memory_mode == 0) integrate_detections();
+  if (s_.memory_mode == 0) integrate_detections();
   const bool source_changed = lane_source_ != source;
   lane_source_ = source;
   const auto & active_lane = source == LaneSource::IR ? s_.ir_lane : s_.rgb_lane;
@@ -462,23 +440,13 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
   bool have_path = false;
   if (lane_.valid) {
     const auto pose_lane = accepted_lane_pose_ ? *accepted_lane_pose_ : odom_pose_at(lane_.capture_time).value_or(odom_pose());
-    const bool lane_memory = !rc_.rear_cone_memory && s_.memory_mode >= 1;
-    const bool commit = lane_memory && s_.memory_mode == 2;
+    const bool commit = s_.memory_mode == 2;
     std::vector<Vec2> blind;
     double blind_end = -1;
-    auto cones = lane_memory ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
-    if (rc_.rear_cone_memory) {
-      const auto fresh = rear_cones_.visible_world(now);
-      cones.insert(cones.end(), fresh.begin(), fresh.end());
-      rear_cones_view_ = rear_cones_.retained_world(pose_lane, now, memory_.params(), rc_.camera, s_.cone_size_m);
-    }
-    if (recording) {
-      rec_cones_ = cones;
-      rec_cones_.insert(rec_cones_.end(), rear_cones_view_.begin(), rear_cones_view_.end());
-    }
+    const auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
+    if (recording) rec_cones_ = cones;
     if (commit) lock_.refresh(blind_end);
-    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), commit ? lock_.pin() : nullptr, commit ? &blind : nullptr,
-                          rc_.rear_cone_memory ? &rear_cones_view_ : nullptr);
+    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), commit ? lock_.pin() : nullptr, commit ? &blind : nullptr);
     {   // 회피 경로 탐색(Frenet DP·롤아웃)만의 시간. 콘이 없으면 중앙선 추종이라 거의 0
       const double t_plan = now_sec();
       stats_.record("plan", t_plan, t_plan + plan_.compute_ms * 1e-3);
@@ -659,9 +627,7 @@ DriveState ControlLoop::state() const { std::lock_guard<std::mutex> l(m_); retur
 
 bool ControlLoop::cones_nearby() const {
   std::lock_guard<std::mutex> l(m_);
-  if (rc_.rear_cone_memory) {
-    if (!rear_cones_view_.empty() || !rear_cones_.visible_world(now_sec()).empty()) return true;
-  } else if (s_.memory_mode >= 1) {
+  if (s_.memory_mode >= 1) {
     for (const auto & m : lane_mem_view_) if (m.x > -0.6 && m.x < 3.5 && std::abs(m.y) < 1.0) return true;
     return !last_det_.cones.empty();
   }
@@ -712,12 +678,7 @@ TelemetryFrame ControlLoop::telemetry(bool full, double now) const {
   static const char * kNames[] = {"con", "truck", "sedan", "traffic_light"};
   for (const auto & c : last_det_.cones)
     f.detections.push_back({kNames[std::clamp(c.class_id, 0, 3)], c.score, c.center.x, c.center.y, c.length, c.width, c.bearing});
-  if (rc_.rear_cone_memory) {
-    for (const auto & world : rear_cones_view_) {
-      const auto q = to_local(world, p);
-      f.memory.push_back({q.x, q.y, true, 0});
-    }
-  } else if (s_.memory_mode >= 1) {
+  if (s_.memory_mode >= 1) {
     f.memory = lane_mem_view_;   // 차선 촬영 시점 기준 (지연이 작아 그대로 표시)
   } else {
     for (const auto & tr : memory_.tracks()) {
@@ -725,7 +686,7 @@ TelemetryFrame ControlLoop::telemetry(bool full, double now) const {
       f.memory.push_back({q.x, q.y, memory_.confirmed(tr), tr.id});
     }
   }
-  f.memory_mode = rc_.rear_cone_memory ? kRearConeMemoryMode : s_.memory_mode;
+  f.memory_mode = s_.memory_mode;
   f.lock_m = lock_.remaining();
   f.lead = lead_.state();
   f.traffic = traffic_.state();

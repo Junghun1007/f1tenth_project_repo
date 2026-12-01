@@ -1,7 +1,6 @@
 #include "check.hpp"
 #include "fixture.hpp"
 #include "auto_control/drive/core/cone_memory.hpp"
-#include "auto_control/drive/core/visibility.hpp"
 #include <algorithm>
 
 using namespace auto_control::drive;
@@ -113,47 +112,4 @@ TEST(ghost_memory_outside_view_expires_but_blind_zone_cone_stays) {   // 시야 
   const auto left = mem.confirmed_world();
   CHECK(left.size() == 1);
   CHECK_NEAR(left[0].x, 0.3, 1e-6);   // 차 옆(사각지대) 콘만 남음
-}
-
-TEST(rear_memory_uses_only_latest_front_detections) {
-  RearConeMemory memory;
-  const MemoryParams params;
-  memory.observe({0, 0, 0}, 1.0, {obs({1.5, 0.25})}, params);
-  memory.observe({0.1, 0, 0}, 1.1, {obs({1.5, 0.12})}, params);
-  const auto current = memory.visible_world(1.12);
-  CHECK(current.size() == 1);
-  if (!current.empty()) {
-    CHECK_NEAR(current.front().x, 1.6, 1e-9);
-    CHECK_NEAR(current.front().y, 0.12, 1e-9);
-  }
-  memory.observe({0.15, 0, 0}, 1.2, {}, params);
-  CHECK(memory.visible_world(1.2).empty());
-  CHECK(memory.retained_world({1.7, 0, 0}, 1.3, params, {}, 0.13).empty());
-}
-
-TEST(rear_memory_hands_off_close_cone_once_and_releases_after_bumper) {
-  RearConeMemory memory;
-  const MemoryParams params;
-  const CameraGeometry camera;
-  memory.observe({0, 0, 0}, 1.0, {obs({0.35, 0.24})}, params);
-  CHECK(memory.retained_world({0.36, 0, 0}, 1.1, params, camera, 0.13).empty());
-  CHECK(memory.visible_world(1.1).size() == 1);
-  memory.observe({0.37, 0, 0}, 1.14, {}, params);
-  CHECK(memory.visible_world(1.14).empty());
-  CHECK(memory.retained_world({0.37, 0, 0}, 1.14, params, camera, 0.13).size() == 1);
-  memory.observe({0.38, 0, 0}, 1.16, {obs({0.00, 0.24})}, params);
-  CHECK(memory.visible_world(1.16).size() == 1);
-  CHECK(memory.retained_world({0.38, 0, 0}, 1.16, params, camera, 0.13).empty());
-  memory.observe({0.39, 0, 0}, 1.18, {}, params);
-  CHECK(memory.retained_world({0.95, 0, 0}, 2.0, params, camera, 0.13).size() == 1);
-  CHECK(memory.retained_world({1.01, 0, 0}, 2.01, params, camera, 0.13).empty());
-}
-
-TEST(rear_memory_requires_forward_progress_to_take_over_close_miss) {
-  RearConeMemory memory;
-  const MemoryParams params;
-  memory.observe({0, 0, 0}, 1.0, {obs({0.25, 0.25})}, params);
-  memory.observe({0, 0, 0}, 1.03, {}, params);
-  CHECK(memory.retained_world({0, 0, 0}, 1.03, params, {}, 0.13).empty());
-  CHECK(memory.retained_world({0.35, 0, 0}, 1.4, params, {}, 0.13).empty());
 }

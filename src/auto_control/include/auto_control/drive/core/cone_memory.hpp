@@ -3,7 +3,6 @@
 #pragma once
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <vector>
 #include "auto_control/drive/core/types.hpp"
 
@@ -60,29 +59,6 @@ private:
   MemoryParams p_;
   std::vector<TrackedCone> tracks_;
   std::uint32_t next_id_{1};
-};
-
-struct CameraGeometry;
-
-// Experimental handoff from the latest detection to short-range rear clearance.
-class RearConeMemory {
-public:
-  void observe(const Pose2 & pose, double time, const std::vector<ConeObservation> & observations, const MemoryParams & params);
-  std::vector<Vec2> visible_world(double time) const;
-  std::vector<Vec2> retained_world(const Pose2 & pose, double time, const MemoryParams & params,
-                                   const CameraGeometry & camera, double cone_size);
-  void clear();
-
-private:
-  struct Contact {
-    Vec2 world;
-    Pose2 seen_pose;
-    double seen_x, seen_at;
-    bool retained{false};
-  };
-  std::vector<Vec2> visible_;
-  std::vector<Contact> contacts_;
-  double observed_at_{-std::numeric_limits<double>::infinity()};
 };
 
 Vec2 to_world(const Vec2 & local, const Pose2 & pose);
