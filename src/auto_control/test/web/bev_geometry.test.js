@@ -38,6 +38,37 @@ server.listen(0, async () => {
     renderTunnel({ enabled: true, state: "OUTSIDE", source: "IR" }, null, false);
     return document.getElementById("tcnLane").textContent;
   });
+  const longRange = await p.evaluate(async () => {
+    const point = [3.295, 0.775];  // 180×350 영상의 열 12, 행 20 중심
+    const frame = { ...latest, bev: { x_max_m: 3.5, y_half_m: 0.9 },
+      lane: { left: [], right: [], path: [] }, memory: [], detections: [], plan: null };
+    const raw = document.createElement("canvas");
+    raw.width = 180; raw.height = 350;
+    const rawCtx = raw.getContext("2d");
+    rawCtx.fillStyle = "#202020"; rawCtx.fillRect(0, 0, raw.width, raw.height);
+    rawCtx.fillStyle = "#20e020"; rawCtx.fillRect(11, 19, 3, 3);
+    const img = document.getElementById("bevImg");
+    document.getElementById("togBev").checked = true;
+    img.src = raw.toDataURL();
+    await img.decode();
+    const labels = {};
+    const fillText = ctx.fillText;
+    ctx.fillText = function (text, u, v) { labels[text] = [u, v]; fillText.call(this, text, u, v); };
+    drawBev(frame);
+    ctx.fillText = fillText;
+    const [u, v] = P(...point);
+    const sample = () => Array.from(ctx.getImageData(Math.round(u), Math.round(v), 1, 1).data);
+    const rgbPixel = sample();
+    frame.lane.left = [point];
+    drawBev(frame);
+    const overlayPixel = sample();
+    const rect = bevImageRect();
+    const { width: cssW, height: cssH } = cv.getBoundingClientRect();
+    const expanded = { w: cv.width, h: cv.height, cssW, cssH, rect, labels, u, v, rgbPixel, overlayPixel,
+      heading: document.getElementById("bevRange").textContent };
+    drawBev(latest);
+    return { ...expanded, fallbackWidth: cv.width };
+  });
   await b.close();
   server.close();
   const fails = [];
@@ -56,6 +87,17 @@ server.listen(0, async () => {
     fails.push("the renderer drew between unconnected left boundary points");
   if (!exitStatus.includes("차선 선택 RGB") || !exitStatus.includes("첫 RGB 결과 수신 대기"))
     fails.push("the selected source did not update before the first RGB result");
+  if (longRange.w !== 360 || longRange.h !== 824 || !near(longRange.rect.w, 360) || !near(longRange.rect.h, 700) ||
+      Math.abs(longRange.cssH - longRange.cssW * longRange.h / longRange.w) > 1 || longRange.fallbackWidth !== 240 ||
+      !longRange.heading.includes("0~3.5 m · ±0.9 m"))
+    fails.push(`incorrect long-range canvas or geometry ${JSON.stringify(longRange)}`);
+  if (!near(longRange.u, 25) || !near(longRange.v, 41) || longRange.rgbPixel[1] < 180 ||
+      longRange.overlayPixel[2] < longRange.overlayPixel[0] + 100)
+    fails.push("long-range image and lane point do not align");
+  const labels = longRange.labels;
+  if (!labels["3.5 m"] || !labels["+0.75 m"] || !labels["0.00 m"] || !labels["-0.75 m"] ||
+      !near(labels["+0.75 m"][0], 30) || !near(labels["0.00 m"][0], 180) || !near(labels["-0.75 m"][0], 330))
+    fails.push("long-range metric axes are missing or misplaced");
   console.log(fails.length ? "FAIL\n" + fails.join("\n") : "PASS", JSON.stringify(g));
   process.exit(fails.length ? 1 : 0);
 });

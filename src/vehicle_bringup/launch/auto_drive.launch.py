@@ -383,6 +383,8 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
         "camera_reset_vesc_required": _bool_arg(context, "vesc_enabled"),
         **tunnel_overrides,
         "web.port": int(LaunchConfiguration("web_port").perform(context)),
+        "web.bev_x_max_m": x_max,
+        "web.bev_y_half_m": y_max,
         "topics.lane_result": lane_topic,
         "topics.measured_erpm": _VESC["measured_erpm_topic"],
         "topics.vesc_connected": _VESC["connection_status_topic"],

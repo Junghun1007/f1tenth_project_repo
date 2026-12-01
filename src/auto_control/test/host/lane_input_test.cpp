@@ -34,6 +34,21 @@ TEST(invalid_centerline_gives_invalid_lane) {
   CHECK(!lane_from_pixels(p, 1.0).valid);
 }
 
+TEST(long_range_pixels_use_the_full_grid_and_remove_padding) {
+  LanePixels p;
+  p.source_width = 180;
+  p.padding_left = 20;
+  p.bev_width_m = 1.8;
+  p.bev_height_m = 3.5;
+  p.left = {{32.f, 20.f}};    // 원본 열 12, 행 20
+  p.right = {{187.f, 20.f}};  // 원본 열 167, 행 20
+  const auto lane = lane_from_pixels(p, 1.0);
+  CHECK_NEAR(lane.left.front().x, 3.295, 1e-9);
+  CHECK_NEAR(lane.left.front().y, 0.775, 1e-9);
+  CHECK_NEAR(lane.right.front().x, 3.295, 1e-9);
+  CHECK_NEAR(lane.right.front().y, -0.775, 1e-9);
+}
+
 TEST(avoidance_uses_first_return_boundary_without_matching_the_old_geometry) {
   constexpr double lane_half = 0.325, vehicle_half = 0.15, wheelbase = 0.33;
   for (const int side : {-1, 1}) {

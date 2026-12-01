@@ -12,8 +12,9 @@ document.getElementById("sceneLabel").hidden = !DEMO;
 sceneChoice.value = qs.get("scene") || "";
 if (DEMO) document.querySelector(".save-hint").textContent = "현재 데모 적용값을 YAML 파일로 다운로드";
 const $ = (id) => document.getElementById(id);
-// 표시 범위 (m): BEV 영상은 x 0~3 m, y ±0.6 m (120×300, 1 px = 1 cm). 아래 0.5 m는 차량 표시용 여백
-const BEV = { xMax: 3.0, xMin: -0.5, yHalf: 0.6, imageXMin: 0.0, pxPerM: 200 };
+// 기본 BEV는 x 0~3 m, y ±0.6 m. 라이브 세션의 실제 범위는 텔레메트리에서 받는다.
+const BEV = { xMax: 3.0, xMin: -0.5, yHalf: 0.6, pxPerM: 200 };
+const BEV_AXIS_HEIGHT = 24;
 const READY_LABEL = {
   attitude_ok: "카메라 자세", lane_model_ready: "차선 모델", yolo_model_ready: "YOLO 모델",
   vesc_connected: "VESC", erpm_fresh: "ERPM", lane_fresh: "차선 입력", client_alive: "브라우저",
@@ -132,12 +133,23 @@ async function loadParams() {
 const cv = $("bev");
 const ctx = cv.getContext("2d");
 const scale = BEV.pxPerM;                                 // 오버레이·배경 공통 축척 (px/m)
-cv.width = Math.round(2 * BEV.yHalf * scale);             // 캔버스 크기를 표시 범위에서 계산 (CSS로 늘이지 않음)
-cv.height = Math.round((BEV.xMax - BEV.xMin) * scale);
-function P(x, y) { return [(BEV.yHalf - y) * scale, (BEV.xMax - x) * scale]; }
+let bevXMax, bevYHalf;
+function setBevRange(geometry) {
+  const xMax = geometry?.x_max_m, yHalf = geometry?.y_half_m;
+  const valid = Number.isFinite(xMax) && xMax > 0 && Number.isFinite(yHalf) && yHalf > 0;
+  const nextX = valid ? xMax : BEV.xMax, nextY = valid ? yHalf : BEV.yHalf;
+  if (nextX === bevXMax && nextY === bevYHalf) return;
+  bevXMax = nextX;
+  bevYHalf = nextY;
+  cv.width = Math.round(2 * bevYHalf * scale);
+  cv.height = Math.round((bevXMax - BEV.xMin) * scale) + BEV_AXIS_HEIGHT;
+  $("bevRange").textContent = `앞차축 기준 0~${bevXMax} m · ±${bevYHalf} m`;
+}
+setBevRange();
+function P(x, y) { return [(bevYHalf - y) * scale, (bevXMax - x) * scale]; }
 // 배경 BEV 영상을 그릴 캔버스 영역: 오버레이와 같은 P로 계산해 항상 겹친다
 function bevImageRect() {
-  const [x0, y0] = P(BEV.xMax, BEV.yHalf), [x1, y1] = P(BEV.imageXMin, -BEV.yHalf);
+  const [x0, y0] = P(bevXMax, bevYHalf), [x1, y1] = P(0, -bevYHalf);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
@@ -182,25 +194,42 @@ function box(x, y, len, wid, yaw, fill, stroke, dash) {
 }
 
 function drawBev(f) {
-  const bg = $("togBev").checked;
+  setBevRange(f?.bev);
+  const plotHeight = cv.height - BEV_AXIS_HEIGHT;
+  const img = $("bevImg");
+  const bg = $("togBev").checked && img.complete && img.naturalWidth > 0;
   ctx.fillStyle = "#0a0d10";
   ctx.fillRect(0, 0, cv.width, cv.height);
-  const img = $("bevImg");
-  if (bg && img.complete && img.naturalWidth > 0) {   // MJPEG의 현재 프레임을 같은 좌표계에 그림
+  if (bg) {   // MJPEG의 현재 프레임을 같은 좌표계에 그림
     const r = bevImageRect();
     ctx.drawImage(img, r.x, r.y, r.w, r.h);
   }
-  // 0.5 m 격자
+  // 전방 x는 0.5 m, 좌우 y는 0.25 m 간격. 차량 기준 왼쪽이 +y.
   ctx.save();
+  ctx.fillStyle = "#161e26";
+  ctx.fillRect(0, plotHeight, cv.width, BEV_AXIS_HEIGHT);
   ctx.strokeStyle = bg ? "rgba(255,255,255,.18)" : "#1d242c"; ctx.fillStyle = bg ? "rgba(255,255,255,.7)" : "#55606b";
   ctx.font = "11px sans-serif"; ctx.lineWidth = 1;
-  for (let x = 0; x <= BEV.xMax + 1e-6; x += 0.5) {
+  for (let x = 0; x <= bevXMax + 1e-6; x += 0.5) {
     const [, v] = P(x, 0); ctx.beginPath(); ctx.moveTo(0, v); ctx.lineTo(cv.width, v); ctx.stroke();
-    ctx.fillText(x.toFixed(1) + " m", 4, v - 3);
+    ctx.fillText(x.toFixed(1) + " m", 4, Math.max(12, v - 3));
   }
-  for (let y = -0.5; y <= 0.5; y += 0.25) { const [u] = P(0, y); ctx.beginPath(); ctx.moveTo(u, 0); ctx.lineTo(u, cv.height); ctx.stroke(); }
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#c2cdd7";
+  const lateralTicks = Math.floor(bevYHalf / 0.25);
+  for (let i = lateralTicks; i >= -lateralTicks; i--) {
+    const y = i * 0.25;
+    const [u] = P(0, y);
+    ctx.beginPath(); ctx.moveTo(u, 0); ctx.lineTo(u, plotHeight + 4); ctx.stroke();
+    const label = `${y > 0 ? "+" : ""}${y.toFixed(2)} m`;
+    const inset = ctx.measureText(label).width / 2 + 2;
+    ctx.fillText(label, Math.max(inset, Math.min(cv.width - inset, u)), plotHeight + 18);
+  }
   ctx.restore();
   if (!f) return;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, cv.width, plotHeight); ctx.clip();
   const lanePrefix = f.tunnel?.source === "IR" ? "ir_lane." : "lane.";
   const laneOpacity = params.find((p) => p.name === lanePrefix + "overlay_alpha")?.value ?? 0.75;
   // 차선을 놓치면 제어는 직전 차선·경로를 lane_timeout 동안 유지한다 → 화면에서는 흐리게 + 경과 시간 표시
@@ -221,10 +250,10 @@ function drawBev(f) {
   // 화면 밖 기억 콘: 가장자리에 화살표 + 거리 (계획이 왜 켜졌는지 보이게)
   let off = 0;
   for (const m of memory) {
-    const inside = m.x >= BEV.xMin && m.x <= BEV.xMax && Math.abs(m.y) <= BEV.yHalf;
+    const inside = m.x >= BEV.xMin && m.x <= bevXMax && Math.abs(m.y) <= bevYHalf;
     if (inside) continue;
     off++;
-    const cx = Math.min(BEV.xMax - 0.05, Math.max(BEV.xMin + 0.05, m.x)), cy = Math.min(BEV.yHalf - 0.03, Math.max(-BEV.yHalf + 0.03, m.y));
+    const cx = Math.min(bevXMax - 0.05, Math.max(BEV.xMin + 0.05, m.x)), cy = Math.min(bevYHalf - 0.03, Math.max(-bevYHalf + 0.03, m.y));
     const [u, v] = P(cx, cy);
     const [u0, v0] = P(0, 0);
     const a = Math.atan2(v - v0, u - u0);
@@ -232,7 +261,7 @@ function drawBev(f) {
     ctx.moveTo(u + 7 * Math.cos(a), v + 7 * Math.sin(a));
     ctx.lineTo(u + 7 * Math.cos(a + 2.4), v + 7 * Math.sin(a + 2.4)); ctx.lineTo(u + 7 * Math.cos(a - 2.4), v + 7 * Math.sin(a - 2.4));
     ctx.closePath(); ctx.fill();
-    ctx.font = "10px sans-serif"; ctx.fillText(`${m.x.toFixed(1)},${m.y.toFixed(1)}`, Math.min(Math.max(u - 18, 2), cv.width - 46), v + (v > cv.height / 2 ? -9 : 16));
+    ctx.font = "10px sans-serif"; ctx.fillText(`${m.x.toFixed(1)},${m.y.toFixed(1)}`, Math.min(Math.max(u - 18, 2), cv.width - 46), v + (v > plotHeight / 2 ? -9 : 16));
     ctx.restore();
   }
   for (const d of f.detections) {
@@ -263,15 +292,16 @@ function drawBev(f) {
     const mode = f.plan ? (PLAN_LABEL[f.plan.mode] || f.plan.mode) : "-";
     ctx.save(); ctx.font = "bold 12px sans-serif";
     ctx.fillStyle = f.plan && f.plan.mode !== "center" ? "#22d3ee" : "rgba(255,255,255,.7)";
-    ctx.fillText(`계획: ${mode}`, 6, cv.height - 24);
+    ctx.fillText(`계획: ${mode}`, 6, plotHeight - 24);
     ctx.fillStyle = "#f472b6";
-    ctx.fillText(`기억 콘 ${f.memory.length}${off ? ` (화면 밖 ${off})` : ""} · 관측 ${f.detections.length}`, 6, cv.height - 8);
+    ctx.fillText(`기억 콘 ${f.memory.length}${off ? ` (화면 밖 ${off})` : ""} · 관측 ${f.detections.length}`, 6, plotHeight - 8);
     ctx.restore();
   }
   // 차량 외곽 (앞차축 원점, 길이 0.50, 폭 0.30, 앞 오버행 0.05)
   box(0.05 - 0.25, 0, 0.5, 0.3, 0, "rgba(59,130,246,.25)", "#60a5fa");
   const steer = (f.vehicle.steer_deg || 0) * Math.PI / 180;
   polyline([[0, 0], [0.25 * Math.cos(steer), 0.25 * Math.sin(steer)]], "#fff", 2);
+  ctx.restore();
 }
 
 // ---------- 패널 ----------
