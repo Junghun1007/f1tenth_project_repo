@@ -33,7 +33,8 @@ public:
     float overlay_alpha,
     bool export_labels = false,
     float stop_line_mask_threshold = -1.0F,
-    std::function<void(const std::string &)> progress = {});
+    std::function<void(const std::string &)> progress = {},
+    bool long_range_mode = false);
   ~TensorRtLaneBackend();
 
   TensorRtLaneBackend(const TensorRtLaneBackend &) = delete;
@@ -47,7 +48,8 @@ public:
     std::size_t source_stride);
   LaneInferenceTiming infer_device_bgr(
     const std::uint8_t * device_bgr,
-    std::size_t device_stride);
+    std::size_t device_stride,
+    const std::uint8_t * device_valid = nullptr);
 
   // 차선(좌·우) 마스크 임계값을 다음 추론부터 바꾼다 (0..1, 추론과 같은 스레드에서 호출)
   void set_mask_threshold(float mask_threshold);

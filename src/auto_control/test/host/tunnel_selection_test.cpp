@@ -204,3 +204,35 @@ TEST(force_ir_is_immediate_even_with_valid_handover) {
   CHECK(selector.request_source("IR", kEntry + 1));
   CHECK(selector.state == "INSIDE" && selector.selected == "IR" && selector.reason == "force_ir_on");
 }
+
+TEST(long_range_handover_requires_the_geometry_of_the_requested_source) {
+  PathRules rgb;
+  rgb.x_max = 3.5;
+  rgb.y_max = .9;
+  LaneSelector selector(.2, true, rgb, options(false, false, true), PathRules{});
+  const auto wide_lane_at = [](std::int64_t stamp) {
+    auto lane = lane_at(stamp, 9);
+    lane.source_width = 180;
+    lane.source_height = 350;
+    lane.centerline_bev_width_m = 1.8;
+    lane.centerline_bev_height_m = 3.5;
+    for (auto & point : lane.centerline_points) {
+      point.x += 30.;
+      point.y += 50.;
+    }
+    return lane;
+  };
+
+  CHECK(selector.lane("RGB", wide_lane_at(kEntry), kEntry));
+  CHECK(selector.event("entry", kEntry + 1, kEntry + 1));
+  CHECK(!selector.lane("IR", wide_lane_at(kEntry + 2), kEntry + 2));
+  CHECK(selector.transitioning() && selector.selected == "RGB");
+  CHECK(selector.lane("IR", lane_at(kEntry + 3, 9), kEntry + 3));
+  CHECK(selector.selected == "IR" && selector.reason == "first_valid_target");
+
+  CHECK(selector.event("exit", kEntry + 4, kEntry + 4));
+  CHECK(!selector.lane("RGB", lane_at(kEntry + 5, 9), kEntry + 5));
+  CHECK(selector.transitioning() && selector.selected == "IR");
+  CHECK(selector.lane("RGB", wide_lane_at(kEntry + 6), kEntry + 6));
+  CHECK(selector.selected == "RGB" && selector.reason == "first_valid_target");
+}

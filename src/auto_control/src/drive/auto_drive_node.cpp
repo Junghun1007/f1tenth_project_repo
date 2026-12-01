@@ -230,6 +230,12 @@ public:
       {v5, "int8", ir_baseline, ir_baseline_precision},
       {c3_int8, "int8", c3_int8, "int8"},
       {c3_fp32, "fp32", c3_fp32, "fp32"}}};
+    if (declare_parameter<bool>("lane_long_range_mode", false)) {
+      for (auto & model : lane_models_) {
+        model.rgb_path = v5;
+        model.rgb_precision = "int8";
+      }
+    }
     tunnel_enabled_ = declare_parameter<bool>("tunnel.enabled", false);
     publish_tunnel_runtime_settings();
     ir_model_nodes_ = declare_parameter<std::vector<std::string>>("inspection.ir_model_nodes",

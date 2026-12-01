@@ -35,6 +35,7 @@ struct EdgeAdaptiveConfig
 struct CudaBevResult
 {
   const std::uint8_t * device_bgr{nullptr};
+  const std::uint8_t * device_valid{nullptr};
   std::size_t device_stride{0U};
   std::shared_ptr<const void> device_owner;
   cv::Mat bgr;
@@ -50,7 +51,8 @@ public:
     const cv::Mat & map_x,
     const cv::Mat & map_y,
     BevInterpolation interpolation,
-    const EdgeAdaptiveConfig & edge_adaptive_config);
+    const EdgeAdaptiveConfig & edge_adaptive_config,
+    bool export_validity = false);
   ~CudaBevProcessor();
 
   CudaBevProcessor(const CudaBevProcessor &) = delete;

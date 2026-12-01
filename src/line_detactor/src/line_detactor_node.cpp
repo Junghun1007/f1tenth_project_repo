@@ -17,6 +17,7 @@
 #include "line_detactor/ir_preview.hpp"
 #include "line_detactor/camera_exposure_hud.hpp"
 #include "bev_handoff/direct_camera_handoff.hpp"
+#include "long_range.hpp"
 
 #include <algorithm>
 #include <array>
@@ -294,11 +295,11 @@ public:
 
     RCLCPP_INFO(
       node_.get_logger(),
-      "Line detector ready: input=%s%s (bgr8 %dx%d), model=%s, backend="
+      "Line detector ready: input=%s%s (bgr8 %dx%d), long_range_mode=%s, model=%s, backend="
       "TensorRT %s, threshold=%.3f, preview=%s @ %.1f FPS",
       direct_bev_input_enabled_ ? "direct-process-local" : input_topic_.c_str(),
       direct_bev_input_enabled_ ? "" : " ROS topic",
-      model_input_width_, model_input_height_,
+      frame_width(), frame_height(), long_range_mode_ ? "on" : "off",
       model_path_.c_str(), engine_precision_.c_str(), static_cast<double>(mask_threshold_),
       preview_enabled_ ? "on" : "off", preview_fps_);
     RCLCPP_INFO(
@@ -312,7 +313,7 @@ public:
       connection_.enabled && preview_result_only_enabled_ ? "results only" : "camera overlay");
     RCLCPP_INFO(node_.get_logger(),
       "Border interpolation=%s, result=%dx%d (padding=%d each side), publish=%s, topic=%s",
-      connection_.enabled ? "on" : "off", result_width(), model_input_height_,
+      connection_.enabled ? "on" : "off", result_width(), frame_height(),
       connection_.padding_px, result_publisher_ ? "on" : "off", result_topic_.c_str());
     RCLCPP_INFO(node_.get_logger(),
       "Yellow centerline=%s, lane width=%.2fm, BEV=%.2fx%.2fm, smoothing=%s strength=%.2f window=%.2fm",
@@ -343,6 +344,7 @@ private:
     cv::Mat bgr;
     std::function<cv::Mat()> download_bgr;
     const std::uint8_t * device_bgr{nullptr};
+    const std::uint8_t * device_valid{nullptr};
     std::size_t device_stride{0U};
     int width{0};
     int height{0};
@@ -412,7 +414,7 @@ private:
     const FrameLaneSettings & settings, double time)
   {
     LaneSideTrackerConfig config;
-    config.meter_per_pixel = settings.centerline.bev_width_m / model_input_width_;
+    config.meter_per_pixel = settings.centerline.bev_width_m / frame_width();
     config.lane_width_m = settings.centerline.lane_width_m;
     config.width_tolerance_m = settings.centerline.width_tolerance_m;
     config.match_gate_m = settings.side_track_match_gate_m;
@@ -429,9 +431,9 @@ private:
       // Use the same measured history for both paths; inferred pixels must not
       // seed the tracker for the next frame.
       auto tracker = *side_tracker_;
-      tracker.apply(*completed, model_input_height_, time);
+      tracker.apply(*completed, frame_height(), time);
     }
-    side_tracker_->apply(observed, model_input_height_, time);
+    side_tracker_->apply(observed, frame_height(), time);
   }
 
   void read_parameters()
@@ -455,6 +457,9 @@ private:
       "input_topic", "/camera/image_bev");
     direct_bev_input_enabled_ = node_.declare_parameter<bool>(
       "direct_bev_input_enabled", false);
+    rcl_interfaces::msg::ParameterDescriptor long_range_descriptor;
+    long_range_descriptor.read_only = true;
+    long_range_mode_ = node_.declare_parameter<bool>("long_range_mode", false, long_range_descriptor);
     model_path_ = node_.declare_parameter<std::string>(
       "model_path", default_model_path());
     // Packaged defaults may select a model by filename without embedding a
@@ -713,6 +718,12 @@ private:
     if (model_input_width_ <= 0 || model_input_height_ <= 0) {
       throw std::invalid_argument("model input dimensions must be positive");
     }
+    if (long_range_mode_ && (!direct_bev_input_enabled_ ||
+      model_input_width_ != long_range::model_width || model_input_height_ != long_range::model_height ||
+      std::abs(centerline_.bev_width_m - 1.8) > 1e-6 || std::abs(centerline_.bev_height_m - 3.5) > 1e-6))
+    {
+      throw std::invalid_argument("Long range mode requires direct 180x350 BEV at 1cm/pixel and a 120x300 model");
+    }
     if (tensorrt_workspace_size_mb_ <= 0 ||
       tensorrt_workspace_size_mb_ > 16384)
     {
@@ -772,7 +783,7 @@ private:
       model_path, engine_cache_path, engine_precision, model_input_width_, model_input_height_,
       static_cast<std::size_t>(tensorrt_workspace_size_mb_) * 1024U * 1024U,
       mask_threshold_, overlay_alpha_, connection_.enabled, stop_line_mask_threshold_,
-      std::move(on_stage));
+      std::move(on_stage), long_range_mode_);
   }
 
   static std::string model_key(const std::string & path, const std::string & precision)
@@ -850,11 +861,9 @@ private:
 
   void warm_up(TensorRtLaneBackend & backend)
   {
-    const auto bytes =
-      static_cast<std::size_t>(model_input_width_) *
-      static_cast<std::size_t>(model_input_height_) * 3U;
+    const auto stride = static_cast<std::size_t>(frame_width()) * 3U;
+    const auto bytes = stride * static_cast<std::size_t>(frame_height());
     std::vector<std::uint8_t> black(bytes, 0U);
-    const auto stride = static_cast<std::size_t>(model_input_width_) * 3U;
     for (int iteration = 0; iteration < std::max(1, warmup_iterations_); ++iteration) {
       static_cast<void>(backend.infer_bgr(black.data(), bytes, stride));
     }
@@ -905,6 +914,7 @@ private:
     frame->bgr = message->bgr;
     frame->download_bgr = message->download_bgr;
     frame->device_bgr = message->device_bgr;
+    frame->device_valid = message->device_valid;
     frame->device_stride = message->device_stride;
     frame->width = message->width;
     frame->height = message->height;
@@ -943,17 +953,19 @@ private:
 
   void validate_image(const InputFrame & message) const
   {
-    if (message.width != model_input_width_ ||
-      message.height != model_input_height_)
+    if (message.width != frame_width() ||
+      message.height != frame_height())
     {
       throw std::invalid_argument(
-              "Expected " + std::to_string(model_input_width_) + "x" +
-              std::to_string(model_input_height_) + " BEV, received " +
+              "Expected " + std::to_string(frame_width()) + "x" +
+              std::to_string(frame_height()) + " BEV, received " +
               std::to_string(message.width) + "x" +
               std::to_string(message.height));
     }
-    const std::size_t minimum_step =
-      static_cast<std::size_t>(model_input_width_) * 3U;
+    const std::size_t minimum_step = static_cast<std::size_t>(frame_width()) * 3U;
+    if (long_range_mode_ && (!message.device_bgr || !message.device_valid)) {
+      throw std::invalid_argument("Long range BEV requires a GPU validity mask");
+    }
     if (message.device_bgr != nullptr) {
       if (message.device_stride != minimum_step) {
         throw std::invalid_argument("CUDA BEV image stride is invalid");
@@ -973,9 +985,19 @@ private:
     }
   }
 
+  int frame_width() const
+  {
+    return long_range_mode_ ? long_range::frame_width : model_input_width_;
+  }
+
+  int frame_height() const
+  {
+    return long_range_mode_ ? long_range::frame_height : model_input_height_;
+  }
+
   int result_width() const
   {
-    return model_input_width_ + 2 * connection_.padding_px;
+    return frame_width() + 2 * connection_.padding_px;
   }
 
   Image image_message(
@@ -1101,9 +1123,9 @@ private:
     {
       if (obstacle_overlay_enabled_) {
         auto display=result.image.clone();
-        drawObstacleOverlay(display,input.header,model_input_width_,model_input_height_,connection_.padding_px,
+        drawObstacleOverlay(display,input.header,frame_width(),frame_height(),connection_.padding_px,
           obstacle_sync_sec_,obstacle_age_sec_);
-        drawAvoidancePreview(display,input.header,model_input_width_,model_input_height_,connection_.padding_px,
+        drawAvoidancePreview(display,input.header,frame_width(),frame_height(),connection_.padding_px,
           obstacle_sync_sec_,obstacle_age_sec_);
         result_image_publisher_->publish(image_message(display,input,"bgr8"));
       } else {result_image_publisher_->publish(image_message(result.image,input,"bgr8"));}
@@ -1325,7 +1347,8 @@ private:
           ProfileTimer backend_timer(profile, ProfileStage::backend_wall);
           timing = message->device_bgr != nullptr ?
             backend_->infer_device_bgr(
-              message->device_bgr, message->device_stride) :
+              message->device_bgr, message->device_stride,
+              long_range_mode_ ? message->device_valid : nullptr) :
             backend_->infer_bgr(
               message->bgr.data,
               message->bgr.step * static_cast<std::size_t>(message->bgr.rows),
@@ -1351,7 +1374,7 @@ private:
               preview_enabled_ || shared_ir_preview_output_enabled_ || image_subscribers;
             const bool render_legacy_image =
               (display_due && (shared_ir_preview_output_enabled_ || !bev_theme_enable_.load())) || image_subscribers;
-            cv::Mat labels(model_input_height_, model_input_width_, CV_8UC1,
+            cv::Mat labels(frame_height(), frame_width(), CV_8UC1,
               const_cast<std::uint8_t *>(backend_->label_data()));
             profile_frame.render_result = render_legacy_image;
             result = connect_lane_fragments(
@@ -1361,7 +1384,7 @@ private:
             ProfileTimer stop_mask_timer(profile, ProfileStage::stop_mask_render);
             // Stop lines never enter the left/right connector. Retain overlaps
             // in independent masks, painting green only in the display image.
-            cv::Mat stop_mask(model_input_height_, model_input_width_, CV_8UC1,
+            cv::Mat stop_mask(frame_height(), frame_width(), CV_8UC1,
               const_cast<std::uint8_t *>(backend_->stop_line_mask_data()));
             result.stop_line_present = cv::countNonZero(stop_mask) >= lane.stop_min_present_pixels;
             if (render_legacy_image) {
@@ -1378,7 +1401,7 @@ private:
             }
             const auto & geometry = completed ? *completed : result;
             result.centerline = generate_centerline(
-              geometry.labels, geometry.observed_paths, model_input_width_, connection_.padding_px,
+              geometry.labels, geometry.observed_paths, frame_width(), connection_.padding_px,
               lane.centerline, render_legacy_image, profile);
             if (hints && hints->want_reference && lane.centerline.corner_outer_enabled &&
               result.centerline.points.size() >= 2U)
@@ -1387,7 +1410,7 @@ private:
               reference.corner_outer_enabled = false;
               result.reference_centerline = generate_centerline(
                 geometry.labels, geometry.observed_paths,
-                model_input_width_, connection_.padding_px, reference, false, nullptr).points;
+                frame_width(), connection_.padding_px, reference, false, nullptr).points;
             }
             ProfileTimer stop_distance_timer(profile, ProfileStage::stop_distance);
             result.stop_line_distance_m = estimate_stop_line_distance_m(
@@ -1451,7 +1474,7 @@ private:
             shared->image=preview_result_only_enabled_ ? result.image :
               result_overlay(result, *message, lane.overlay_alpha);
           } else {
-            const cv::Mat raw(model_input_height_, model_input_width_, CV_8UC3,
+            const cv::Mat raw(frame_height(), frame_width(), CV_8UC3,
               const_cast<std::uint8_t *>(backend_->preview_bgr_data()));
             cv::copyMakeBorder(raw, shared->image, 0, 0, connection_.padding_px,
               connection_.padding_px, cv::BORDER_CONSTANT, cv::Scalar());
@@ -1477,7 +1500,7 @@ private:
           snapshot->generation = generation;
           if (!lane.connection.enabled) {
             // Backend buffers are reused by the next inference. The GUI owns this copy.
-            const cv::Mat raw(model_input_height_, model_input_width_, CV_8UC3,
+            const cv::Mat raw(frame_height(), frame_width(), CV_8UC3,
               const_cast<std::uint8_t *>(backend_->preview_bgr_data()));
             snapshot->raw = raw.clone();
           }
@@ -1553,10 +1576,10 @@ private:
       cv::resizeWindow(
         preview_window_name_,
         static_cast<int>(result_width() * preview_scale_),
-        static_cast<int>((model_input_height_ + kBannerHeight + (obstacle_overlay_enabled_ ? 14 : 0)) * preview_scale_));
+        static_cast<int>((frame_height() + kBannerHeight + (obstacle_overlay_enabled_ ? 14 : 0)) * preview_scale_));
       auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(1.0 / preview_fps_));
-      BevThemeRenderer theme_renderer(model_input_width_, model_input_height_,
+      BevThemeRenderer theme_renderer(frame_width(), frame_height(),
         connection_.padding_px, centerline_.bev_width_m, centerline_.bev_height_m,
         centerline_.lane_width_m);
       std::uint64_t theme_generation = 0U;
@@ -1641,7 +1664,7 @@ private:
           const bool available=ir && !ir->image.empty();
           const bool fresh=ir_preview_fresh(available,age);
           const cv::Mat overlay=ir_preview_image(available ? ir->image : cv::Mat(),age,
-            model_input_height_,result_width());
+            frame_height(),result_width());
           canvas=preview_canvas(overlay,fresh ? ir->inference_ms : 0.0,
             fresh ? ir->postprocess_ms : 0.0,average_control_milliseconds,
             fresh ? ir->stop_distance_m : std::numeric_limits<double>::quiet_NaN(),
@@ -1683,9 +1706,9 @@ private:
             std::string avoidance_status;
             if (obstacle_overlay_enabled_) {
               overlay=overlay.clone();
-              obstacle_status=drawObstacleOverlay(overlay,frame->header,model_input_width_,model_input_height_,
+              obstacle_status=drawObstacleOverlay(overlay,frame->header,frame_width(),frame_height(),
                 connection_.padding_px,obstacle_sync_sec_,obstacle_age_sec_);
-              avoidance_status=drawAvoidancePreview(overlay,frame->header,model_input_width_,model_input_height_,
+              avoidance_status=drawAvoidancePreview(overlay,frame->header,frame_width(),frame_height(),
                 connection_.padding_px,obstacle_sync_sec_,obstacle_age_sec_);
             }
             canvas = preview_canvas(
@@ -1700,7 +1723,7 @@ private:
           displayed_generation = frame->generation;
           draw=true;
         } else if (!frame) {
-          cv::Mat waiting=cv::Mat::zeros(model_input_height_,result_width(),CV_8UC3);
+          cv::Mat waiting=cv::Mat::zeros(frame_height(),result_width(),CV_8UC3);
           cv::putText(waiting,"RGB: waiting for first result",cv::Point(4,14),
             cv::FONT_HERSHEY_SIMPLEX,.3,cv::Scalar(255,255,255),1,cv::LINE_AA);
           canvas=preview_canvas(waiting,0.0,0.0,average_control_milliseconds,
@@ -1791,6 +1814,7 @@ private:
   LineDetactorNode & node_;
   std::string input_topic_;
   bool direct_bev_input_enabled_{false};
+  bool long_range_mode_{false};
   std::string model_path_;
   std::string engine_cache_path_;
   std::string engine_precision_{"fp32"};

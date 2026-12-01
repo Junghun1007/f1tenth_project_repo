@@ -119,12 +119,15 @@ struct TransitionOptions
 class LaneSelector
 {
 public:
-  LaneSelector(double max_age, bool validation_mode, PathRules rules, TransitionOptions options = {})
-  : validation_mode(validation_mode), max_age(max_age), rules(std::move(rules)), options(options)
+  LaneSelector(double max_age, bool validation_mode, PathRules rules, TransitionOptions options = {},
+    std::optional<PathRules> ir_rules = std::nullopt)
+  : validation_mode(validation_mode), max_age(max_age), rules(std::move(rules)), options(options),
+    ir_rules_(std::move(ir_rules))
   {
     if (!std::isfinite(max_age) || max_age <= 0) {throw std::invalid_argument("Invalid lane freshness setting");}
     this->rules.validate();
     this->options.validate();
+    if (ir_rules_) {ir_rules_->validate();}
   }
 
   // 요청한 출처의 유효 경로를 기다리는 중
@@ -207,7 +210,7 @@ public:
     const auto stamp = stamp_ns(m);
     if (stamp <= last->second) {return false;}
     last->second = stamp;
-    const bool ready = metric_path_ready(m, rules);
+    const bool ready = metric_path_ready(m, source == "IR" && ir_rules_ ? *ir_rules_ : rules);
     if (transitioning()) {
       if (source == requested && ready) {finish(now_ns, "first_valid_target");}
       else if (source == selected && !ready) {finish(now_ns, "current_invalid"); return false;}
@@ -227,6 +230,8 @@ public:
   std::map<std::string, std::int64_t> last_input_ns{{"RGB", 0}, {"IR", 0}};
 
 private:
+  std::optional<PathRules> ir_rules_;
+
   static std::int64_t seconds_ns(double s) {return static_cast<std::int64_t>(s * 1e9);}
 
   void update_state(const std::string & why)

@@ -1,6 +1,7 @@
 // C++ composable replacement for scripts/tunnel_lane_selector (auto_control_tunnel/node.py).
 // Loaded into the detector container, so RGB/IR LaneResult arrive intra-process and only the
 // forwarded result crosses to the controller process.
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <functional>
@@ -138,6 +139,10 @@ private:
     rules.x_max = declare_parameter<double>("bev_x_max_m", 3.);
     rules.y_max = declare_parameter<double>("bev_y_max_m", .6);
     rules.mpp = declare_parameter<double>("bev_meter_per_pixel", .01);
+    auto ir_rules = rules;
+    ir_rules.x_max = declare_parameter<double>("ir_bev_x_max_m", rules.x_max);
+    ir_rules.y_max = declare_parameter<double>("ir_bev_y_max_m", rules.y_max);
+    ir_rules.maximum_x = std::min(rules.maximum_x, ir_rules.x_max);
     rgb_topic_ = declare_parameter<std::string>("rgb_result_topic", "/line_detactor/result");
     // 실험 기능: launch 인자(tunnel_prearm, tunnel_valid_handover)로만 켠다. 기본은 모두 꺼짐 = 즉시 전환
     tunnel::TransitionOptions options;
@@ -151,7 +156,7 @@ private:
       options.prearm_entry ? "on" : "off", options.prearm_exit ? "on" : "off", options.prearm_score,
       options.prearm_hold_sec, options.valid_handover ? "on" : "off", options.valid_handover_max_sec);
     return tunnel::LaneSelector(declare_parameter<double>("max_age_sec", .2),
-      declare_parameter<bool>("validation_mode", true), rules, options);
+      declare_parameter<bool>("validation_mode", true), rules, options, ir_rules);
   }
 
   static double monotonic()

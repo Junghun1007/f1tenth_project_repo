@@ -255,7 +255,9 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
                        if detector_path != os.path.abspath(line_detactor_config) else {})
     from auto_control_tunnel.launch_support import lane_model
     lane_model_choice = lane_model(drive_tuning)
-    lane_model_overrides = _select_rgb_lane_model(detector, lane_model_choice)
+    long_range = _bool_arg(context, "long_range_mode")
+    # Use the offline-tested v5 INT8 for RGB in this mode. Tunnel IR still follows lane.model.
+    lane_model_overrides = _select_rgb_lane_model(detector, 1 if long_range else lane_model_choice)
     rgb_padding = _lane_padding(drive_tuning.get("lane.result_padding_px", -1))
     ir_padding = _lane_padding(drive_tuning.get("ir_lane.result_padding_px", -1))
     if rgb_padding >= 0:
@@ -280,7 +282,14 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     namespace = LaunchConfiguration("vehicle_namespace").perform(context).strip("/")
     prefix = f"/{namespace}" if namespace else ""
 
-    # 차선 BEV 기하: bev_processor 출력 = line_detactor 입력 = 앞차축 기준 BEV
+    bev_geometry_overrides = {}
+    if long_range:
+        bev_geometry_overrides = dict(x_min_m=0.0, x_max_m=3.5, y_min_m=-0.9, y_max_m=0.9,
+                                      meter_per_pixel=0.01, output_width=180, output_height=350,
+                                      direct_validity_enabled=True)
+        bev.update(bev_geometry_overrides)
+
+    # The detector receives the front-axle BEV. Long range crops it to the static model input.
     x_min, x_max = float(bev["x_min_m"]), float(bev["x_max_m"])
     y_min, y_max = float(bev["y_min_m"]), float(bev["y_max_m"])
     mpp = float(bev["meter_per_pixel"])
@@ -291,7 +300,8 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     width, height = int(bev["output_width"]), int(bev["output_height"])
     if width != round((y_max - y_min) / mpp) or height != round((x_max - x_min) / mpp):
         raise RuntimeError("BEV output size and metric extent disagree")
-    if width != int(detector["model_input_width"]) or height != int(detector["model_input_height"]):
+    model_size = (int(detector["model_input_width"]), int(detector["model_input_height"]))
+    if model_size != ((120, 300) if long_range else (width, height)):
         raise RuntimeError("BEV output size must match the static line_detactor model input")
     for required in ("connection_enabled", "centerline_enabled", "result_publish_enabled"):
         if detector.get(required) is not True:
@@ -299,6 +309,7 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     detector.update({
         "input_topic": str(bev["output_topic"]),
         "direct_bev_input_enabled": True,
+        "long_range_mode": long_range,
         "centerline_bev_width_m": y_max - y_min,
         "centerline_bev_height_m": x_max - x_min,
         # 화면은 브라우저가 그린다. preview_enabled:=true면 기존 Jetson 차선 창도 띄움
@@ -334,9 +345,12 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     tunnel_actions = []
     tunnel_overrides = {}
     if tunnel:
-        if not (width == 120 and height == 300 and math.isclose(x_max, 3.0) and math.isclose(y_max, .6)
-                and math.isclose(mpp, .01) and bev["output_frame_id"] == "front_axle_bev"):
-            raise RuntimeError("Tunnel IR model requires 120x300 front-axle BEV at 1cm/pixel")
+        tunnel_geometry = (180, 350, 3.5, .9) if long_range else (120, 300, 3., .6)
+        if (width, height) != tunnel_geometry[:2] or not (
+            math.isclose(x_max, tunnel_geometry[2]) and math.isclose(y_max, tunnel_geometry[3])
+            and math.isclose(mpp, .01) and bev["output_frame_id"] == "front_axle_bev"
+        ):
+            raise RuntimeError("Tunnel requires front-axle BEV at 1cm/pixel for the selected mode")
         from auto_control_tunnel.launch_support import integrated_nodes
         components, tunnel_actions, tunnel_overrides = integrated_nodes(detector, {
             **{key: value for key, value in drive_tuning.items() if key.startswith(("tcn.", "tunnel."))},
@@ -363,6 +377,7 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
         "camera.depth_fps": 30.0 if tunnel else float(perception.get("obstacles.camera.fps", 30.0)),
         "tunnel.enabled": tunnel,
         "tunnel.validation_mode": float(validation_mode),
+        "lane_long_range_mode": long_range,
         **lane_model_overrides,
         "camera_reset_path": reset_request,
         "camera_reset_vesc_required": _bool_arg(context, "vesc_enabled"),
@@ -421,7 +436,7 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
         "parameters": [drive_path, *([reset_settings] if resumed else []), drive_overrides],
     }])
 
-    perception = GroupAction(actions=[bev_launch(), LoadComposableNodes(
+    perception = GroupAction(actions=[bev_launch(bev_geometry_overrides), LoadComposableNodes(
         target_container="/bev_processor_container",
         composable_node_descriptions=nodes,
     )])
@@ -482,6 +497,7 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     )
     return [LogInfo(msg=(
         "[auto drive] mode=" + mode + " | tunnel=" + str(tunnel).lower() + " | erpm=" + erpm_source +
+        " | long_range=" + str(long_range).lower() + f" | rgb_bev={width}x{height}" +
         " | lane=" + lane_topic + " | web=http://<jetson-ip>:" + LaunchConfiguration("web_port").perform(context) +
         " | drive_yaml=" + LaunchConfiguration("drive_params_file").perform(context) +
         " | detector_yaml=" + LaunchConfiguration("line_detactor_params_file").perform(context) +
@@ -499,7 +515,7 @@ def generate_launch_description():
     vesc_config = os.path.join(get_package_share_directory("vehicle_bringup"), "config", "vesc_config.yaml")
 
     # 카메라·BEV: 시작 측정 → camera_driver(깊이 CAM_A 정렬, 장착값 공유). 점검 창은 띄우지 않는다 (브라우저 점검 영역)
-    def bev_launch():
+    def bev_launch(geometry_overrides):
         return IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(bev_share, "launch", "bev_processor.launch.py")),
             launch_arguments={
@@ -520,6 +536,7 @@ def generate_launch_description():
                 "publish_enabled": "false",
                 "direct_output_enabled": "true",
                 "direct_host_copy_enabled": LaunchConfiguration("direct_host_copy_enabled"),
+                **{key: str(value).lower() for key, value in geometry_overrides.items()},
             }.items(),
         )
 
@@ -552,6 +569,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("mode", default_value="drive",
                               description="drive: 브라우저 [주행 시작]으로 자동 주행 | detect: 자동 명령 없음 (조이스틱 수동 주행)"),
+        DeclareLaunchArgument("long_range_mode", default_value="false",
+                              description="Experimental RGB v5 INT8, 180x350 BEV at 1cm/pixel via four 120x300 tiles."),
         DeclareLaunchArgument("drive_params_file", default_value=os.path.join(auto_control_share, "config", "auto_drive.yaml"),
                               description="주행 컴포넌트 YAML (브라우저 [YAML 저장] 파일을 그대로 넣을 수 있음)"),
         DeclareLaunchArgument("perception_params_file", default_value=os.path.join(auto_control_share, "config", "perception.yaml"),

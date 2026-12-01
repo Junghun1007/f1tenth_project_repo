@@ -1,12 +1,14 @@
 #include "line_detactor/tensorrt_lane_backend.hpp"
 
 #include "cuda_lane_pipeline.hpp"
+#include "long_range.hpp"
 
 #include <NvInfer.h>
 #include <NvInferPlugin.h>
 #include <NvOnnxParser.h>
 #include <cuda_runtime_api.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -303,7 +305,8 @@ public:
     const float overlay_alpha,
     const bool export_labels,
     const float stop_line_mask_threshold,
-    std::function<void(const std::string &)> progress)
+    std::function<void(const std::string &)> progress,
+    const bool long_range_mode)
   : progress_(std::move(progress)),
     model_path_(model_path),
     engine_precision_(engine_precision),
@@ -312,11 +315,11 @@ public:
       "." + engine_precision + ".engine" : requested_engine_cache_path),
     input_width_(input_width),
     input_height_(input_height),
-    pixel_count_(
-      static_cast<std::size_t>(input_width) *
-      static_cast<std::size_t>(input_height)),
-    image_byte_count_(pixel_count_ * 3U),
-    input_element_count_(pixel_count_ * 3U),
+    frame_width_(long_range_mode ? long_range::frame_width : input_width),
+    frame_height_(long_range_mode ? long_range::frame_height : input_height),
+    frame_pixel_count_(static_cast<std::size_t>(frame_width_) * frame_height_),
+    image_byte_count_(frame_pixel_count_ * 3U),
+    input_element_count_(static_cast<std::size_t>(input_width) * input_height * 3U),
     left_threshold_(mask_threshold),
     right_threshold_(mask_threshold),
     stop_line_mask_threshold_(stop_line_mask_threshold == -1.0F ? mask_threshold : stop_line_mask_threshold),
@@ -330,6 +333,11 @@ public:
     }
     if (input_width <= 0 || input_height <= 0) {
       throw std::invalid_argument("TensorRT input dimensions must be positive");
+    }
+    if (long_range_mode &&
+      (input_width != long_range::model_width || input_height != long_range::model_height))
+    {
+      throw std::invalid_argument("Long range mode requires a 120x300 model");
     }
     if (workspace_size_bytes == 0U) {
       throw std::invalid_argument("TensorRT workspace size must be positive");
@@ -370,8 +378,13 @@ public:
     device_input_.allocate(input_element_count_ * sizeof(float));
     device_logits_.allocate(output_element_count_ * sizeof(float));
     device_preview_bgr_.allocate(image_byte_count_);
-    host_labels_.allocate(pixel_count_ * 2U);
-    device_labels_.allocate(pixel_count_ * 2U);
+    host_labels_.allocate(frame_pixel_count_ * 2U);
+    device_labels_.allocate(frame_pixel_count_ * 2U);
+    if (long_range_mode) {
+      tile_events_ = std::make_unique<std::array<TileEvents, 4>>();
+      device_tiled_logits_.allocate(frame_pixel_count_ * 3U * sizeof(float));
+      device_tile_weights_.allocate(frame_pixel_count_ * sizeof(float));
+    }
     configure_execution_bindings();
   }
 
@@ -384,9 +397,9 @@ public:
       throw std::invalid_argument("BGR input must not be null");
     }
     const std::size_t row_bytes =
-      static_cast<std::size_t>(input_width_) * 3U;
+      static_cast<std::size_t>(frame_width_) * 3U;
     if (source_stride < row_bytes ||
-      data_size < source_stride * static_cast<std::size_t>(input_height_))
+      data_size < source_stride * static_cast<std::size_t>(frame_height_))
     {
       throw std::invalid_argument("BGR input buffer is undersized");
     }
@@ -395,7 +408,7 @@ public:
     if (source_stride == row_bytes) {
       std::memcpy(pinned_input, bgr, image_byte_count_);
     } else {
-      for (int row = 0; row < input_height_; ++row) {
+      for (int row = 0; row < frame_height_; ++row) {
         std::memcpy(
           pinned_input + static_cast<std::size_t>(row) * row_bytes,
           bgr + static_cast<std::size_t>(row) * source_stride,
@@ -411,26 +424,16 @@ public:
         device_bgr_.get(), host_bgr_.get(), image_byte_count_,
         cudaMemcpyHostToDevice, stream_.get()),
       "cudaMemcpyAsync(BGR host to device)");
-    check_cuda(
-      launch_bgr_to_rgb_nchw(
-        static_cast<const std::uint8_t *>(device_bgr_.get()),
-        static_cast<float *>(device_input_.get()),
-        input_width_, input_height_, stream_.get()),
-      "launch BGR to RGB NCHW kernel");
-    check_cuda(
-      cudaEventRecord(preprocessing_finished_.get(), stream_.get()),
-      "cudaEventRecord(preprocess finish)");
-
-    return finish_inference(
-      static_cast<const std::uint8_t *>(device_bgr_.get()));
+    return infer_frame(static_cast<const std::uint8_t *>(device_bgr_.get()), row_bytes, nullptr);
   }
 
   LaneInferenceTiming infer_device_bgr(
     const std::uint8_t * device_bgr,
-    const std::size_t device_stride)
+    const std::size_t device_stride,
+    const std::uint8_t * device_valid)
   {
     const std::size_t row_bytes =
-      static_cast<std::size_t>(input_width_) * 3U;
+      static_cast<std::size_t>(frame_width_) * 3U;
     if (device_bgr == nullptr) {
       throw std::invalid_argument("CUDA BGR input must not be null");
     }
@@ -441,16 +444,7 @@ public:
     check_cuda(
       cudaEventRecord(preprocessing_started_.get(), stream_.get()),
       "cudaEventRecord(direct preprocess start)");
-    check_cuda(
-      launch_bgr_to_rgb_nchw(
-        device_bgr,
-        static_cast<float *>(device_input_.get()),
-        input_width_, input_height_, stream_.get()),
-      "launch direct BGR to RGB NCHW kernel");
-    check_cuda(
-      cudaEventRecord(preprocessing_finished_.get(), stream_.get()),
-      "cudaEventRecord(direct preprocess finish)");
-    return finish_inference(device_bgr);
+    return infer_frame(device_bgr, device_stride, device_valid);
   }
 
   const std::uint8_t * preview_bgr_data() const noexcept
@@ -465,7 +459,7 @@ public:
 
   const std::uint8_t * stop_line_mask_data() const noexcept
   {
-    return export_labels_ ? static_cast<const std::uint8_t *>(host_labels_.get()) + pixel_count_ : nullptr;
+    return export_labels_ ? static_cast<const std::uint8_t *>(host_labels_.get()) + frame_pixel_count_ : nullptr;
   }
 
   int input_width() const noexcept
@@ -498,7 +492,22 @@ public:
   }
 
 private:
-  LaneInferenceTiming finish_inference(const std::uint8_t * device_bgr)
+  struct TileEvents
+  {
+    CudaEvent start;
+    CudaEvent preprocessed;
+    CudaEvent inferred;
+  };
+
+  void preprocess(const std::uint8_t * device_bgr, std::size_t stride)
+  {
+    check_cuda(
+      launch_bgr_to_rgb_nchw(device_bgr, stride, static_cast<float *>(device_input_.get()),
+        input_width_, input_height_, stream_.get()),
+      "launch BGR to RGB NCHW kernel");
+  }
+
+  void enqueue_inference()
   {
     bool enqueued = false;
 #if NV_TENSORRT_MAJOR >= 10
@@ -507,21 +516,70 @@ private:
     enqueued = context_->enqueueV2(bindings_.data(), stream_.get(), nullptr);
 #endif
     if (!enqueued) {
-      static_cast<void>(cudaStreamSynchronize(stream_.get()));
       throw std::runtime_error("TensorRT inference enqueue failed");
     }
-    check_cuda(
-      cudaEventRecord(execution_finished_.get(), stream_.get()),
-      "cudaEventRecord(inference finish)");
+  }
 
+  LaneInferenceTiming infer_frame(
+    const std::uint8_t * device_bgr, std::size_t stride, const std::uint8_t * device_valid)
+  {
+    try {
+      auto * logits = static_cast<float *>(device_logits_.get());
+      if (tile_events_) {
+        logits = infer_tiles(device_bgr, stride);
+      } else {
+        preprocess(device_bgr, stride);
+        check_cuda(cudaEventRecord(preprocessing_finished_.get(), stream_.get()), "preprocess finish");
+        enqueue_inference();
+      }
+      check_cuda(cudaEventRecord(execution_finished_.get(), stream_.get()), "inference finish");
+      return finish_inference(device_bgr, logits, device_valid);
+    } catch (...) {
+      // The caller may release the shared BEV allocation as soon as inference returns.
+      static_cast<void>(cudaStreamSynchronize(stream_.get()));
+      throw;
+    }
+  }
+
+  float * infer_tiles(const std::uint8_t * device_bgr, std::size_t stride)
+  {
+    using namespace long_range;
+    auto * logits = static_cast<float *>(device_tiled_logits_.get());
+    auto * weights = static_cast<float *>(device_tile_weights_.get());
+    const auto stream = stream_.get();
+    check_cuda(cudaMemsetAsync(logits, 0, frame_pixel_count_ * 3U * sizeof(float), stream),
+      "clear lane tile logits");
+    check_cuda(cudaMemsetAsync(weights, 0, frame_pixel_count_ * sizeof(float), stream),
+      "clear lane tile weights");
+    check_cuda(cudaEventRecord(preprocessing_finished_.get(), stream), "tile setup finish");
+    std::size_t tile = 0;
+    for (const int y : {0, tile_y_step}) {
+      for (const int x : {0, tile_x_step}) {
+        const auto & events = (*tile_events_)[tile++];
+        check_cuda(cudaEventRecord(events.start.get(), stream), "tile preprocess start");
+        preprocess(device_bgr + static_cast<std::size_t>(y) * stride + x * 3U, stride);
+        check_cuda(cudaEventRecord(events.preprocessed.get(), stream), "tile preprocess finish");
+        enqueue_inference();
+        check_cuda(cudaEventRecord(events.inferred.get(), stream), "tile inference finish");
+        check_cuda(launch_accumulate_lane_tile(static_cast<const float *>(device_logits_.get()),
+            logits, weights, x, y, stream), "accumulate lane tile logits");
+      }
+    }
+    check_cuda(launch_normalize_lane_tiles(logits, weights, stream), "normalize lane tile logits");
+    return logits;
+  }
+
+  LaneInferenceTiming finish_inference(
+    const std::uint8_t * device_bgr, const float * logits, const std::uint8_t * device_valid)
+  {
     if (export_labels_) {
       check_cuda(cudaEventRecord(label_export_started_.get(), stream_.get()), "label export start");
       check_cuda(
-        launch_lane_labels(static_cast<const float *>(device_logits_.get()),
-          static_cast<std::uint8_t *>(device_labels_.get()), input_width_, input_height_,
-          left_threshold_, right_threshold_, stop_line_mask_threshold_, stream_.get()),
+        launch_lane_labels(logits,
+          static_cast<std::uint8_t *>(device_labels_.get()), frame_width_, frame_height_,
+          left_threshold_, right_threshold_, stop_line_mask_threshold_, stream_.get(), device_valid),
         "extract lane labels");
-      check_cuda(cudaMemcpyAsync(host_labels_.get(), device_labels_.get(), pixel_count_ * 2U,
+      check_cuda(cudaMemcpyAsync(host_labels_.get(), device_labels_.get(), frame_pixel_count_ * 2U,
           cudaMemcpyDeviceToHost, stream_.get()), "copy lane labels to host");
       check_cuda(cudaEventRecord(label_export_finished_.get(), stream_.get()), "label export finish");
     }
@@ -534,10 +592,10 @@ private:
       check_cuda(
         launch_lane_overlay(
           device_bgr,
-          static_cast<const float *>(device_logits_.get()),
+          logits,
           static_cast<std::uint8_t *>(device_preview_bgr_.get()),
-          input_width_, input_height_, left_threshold_, right_threshold_, stop_line_mask_threshold_, overlay_alpha_,
-          stream_.get()),
+          frame_width_, frame_height_, left_threshold_, right_threshold_, stop_line_mask_threshold_, overlay_alpha_,
+          stream_.get(), device_valid),
         "launch lane overlay kernel");
       check_cuda(
         cudaMemcpyAsync(
@@ -552,7 +610,7 @@ private:
       cudaEventSynchronize(postprocessing_finished_.get()),
       "cudaEventSynchronize(postprocess finish)");
 
-    return LaneInferenceTiming{
+    LaneInferenceTiming timing{
       elapsed_cuda_nanoseconds(
         preprocessing_started_.get(), preprocessing_finished_.get()),
       elapsed_cuda_nanoseconds(
@@ -562,6 +620,21 @@ private:
         postprocessing_started_.get(), postprocessing_finished_.get()),
       export_labels_ ? elapsed_cuda_nanoseconds(
         label_export_started_.get(), label_export_finished_.get()) : 0U};
+    if (tile_events_) {
+      const auto tiled_nanoseconds = timing.execution_nanoseconds;
+      std::uint64_t tile_preprocessing = 0U;
+      timing.execution_nanoseconds = 0U;
+      for (const auto & events : *tile_events_) {
+        tile_preprocessing += elapsed_cuda_nanoseconds(events.start.get(), events.preprocessed.get());
+        timing.execution_nanoseconds += elapsed_cuda_nanoseconds(events.preprocessed.get(), events.inferred.get());
+      }
+      timing.preprocessing_nanoseconds += tile_preprocessing;
+      const auto accounted = tile_preprocessing + timing.execution_nanoseconds;
+      const auto merge_nanoseconds = tiled_nanoseconds > accounted ? tiled_nanoseconds - accounted : 0U;
+      timing.postprocessing_nanoseconds += merge_nanoseconds;
+      timing.correction_nanoseconds += merge_nanoseconds;
+    }
+    return timing;
   }
   void load_or_build_engine(const std::size_t workspace_size_bytes)
   {
@@ -781,7 +854,7 @@ private:
       output_dimensions.d[0] != 1 || output_dimensions.d[1] != 3 ||
       output_dimensions.d[2] != input_height_ ||
       output_dimensions.d[3] != input_width_ ||
-      output_element_count_ != pixel_count_ * 3U)
+      output_element_count_ != input_element_count_)
     {
       throw std::runtime_error(
               "Unexpected TensorRT output shape " +
@@ -814,7 +887,9 @@ private:
   std::string engine_cache_path_;
   int input_width_{0};
   int input_height_{0};
-  std::size_t pixel_count_{0U};
+  int frame_width_{0};
+  int frame_height_{0};
+  std::size_t frame_pixel_count_{0U};
   std::size_t image_byte_count_{0U};
   std::size_t input_element_count_{0U};
   std::size_t output_element_count_{0U};
@@ -838,6 +913,9 @@ private:
   CudaBuffer device_bgr_;
   CudaBuffer device_input_;
   CudaBuffer device_logits_;
+  CudaBuffer device_tiled_logits_;
+  CudaBuffer device_tile_weights_;
+  std::unique_ptr<std::array<TileEvents, 4>> tile_events_;
   CudaBuffer device_preview_bgr_;
   CudaEvent preprocessing_started_;
   CudaEvent preprocessing_finished_;
@@ -866,10 +944,12 @@ TensorRtLaneBackend::TensorRtLaneBackend(
   const float overlay_alpha,
   const bool export_labels,
   const float stop_line_mask_threshold,
-  std::function<void(const std::string &)> progress)
+  std::function<void(const std::string &)> progress,
+  const bool long_range_mode)
 : impl_(std::make_unique<Impl>(
     model_path, engine_cache_path, engine_precision, input_width, input_height,
-    workspace_size_bytes, mask_threshold, overlay_alpha, export_labels, stop_line_mask_threshold, std::move(progress)))
+    workspace_size_bytes, mask_threshold, overlay_alpha, export_labels, stop_line_mask_threshold,
+    std::move(progress), long_range_mode))
 {
 }
 
@@ -909,9 +989,10 @@ void TensorRtLaneBackend::set_postprocess(
 
 LaneInferenceTiming TensorRtLaneBackend::infer_device_bgr(
   const std::uint8_t * device_bgr,
-  const std::size_t device_stride)
+  const std::size_t device_stride,
+  const std::uint8_t * device_valid)
 {
-  return impl_->infer_device_bgr(device_bgr, device_stride);
+  return impl_->infer_device_bgr(device_bgr, device_stride, device_valid);
 }
 
 const std::uint8_t * TensorRtLaneBackend::preview_bgr_data() const noexcept
