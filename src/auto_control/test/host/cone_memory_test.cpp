@@ -104,7 +104,7 @@ TEST(update_reports_track_ids_per_observation) {
 }
 
 TEST(ghost_memory_outside_view_expires_but_blind_zone_cone_stays) {   // 시야 밖 오래된 기억은 지우고, 차 옆을 지나는 콘은 유지
-  ConeMemory mem;   // ghost_timeout 1.5 s, 사각지대 앞 끝 0.45 m
+  ConeMemory mem;   // ghost_timeout 2.0 s, 사각지대 앞 끝 0.45 m
   const auto none = [](const std::vector<Vec2> &, const Pose2 &) { return std::vector<int>{}; };
   for (int k = 0; k < 3; ++k) mem.update({0, 0, 0}, k * 0.03, {obs({2.0, 0.9}), obs({0.3, 0.25})}, none);
   CHECK(mem.confirmed_world().size() == 2);

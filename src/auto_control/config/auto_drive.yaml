@@ -65,10 +65,10 @@
     memory.confirm_hits: 3.0            # 확정 관측 횟수
     memory.miss_delete: 4.0             # 놓침 삭제 횟수
     memory.delete_behind: 0.10          # 뒤 삭제 거리 (m)
-    memory.ghost_timeout_sec: 1.5           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
+    memory.ghost_timeout_sec: 2.0           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
     memory.mode: 0                      # 기억 방식 (0=월드, 1=차선 기준 단기, 2=보이는 콘+화면 밖 고정, 3=기억 없음)
     memory.lane_confirm_hits: 4         # [차선 기준] 사용 전 관측 횟수
-    memory.lane_miss_delete: 2          # [차선 기준] 보이는 구간에서 안 보이면 삭제
+    memory.lane_miss_delete: 3          # [차선 기준] 보이는 구간에서 안 보이면 삭제
     memory.lane_match_radius: 0.12      # [차선 기준] 같은 콘 판정 거리 (m)
     memory.lane_visible_s_min: 0.45     # [차선 기준] 이보다 가까우면 카메라 사각지대 → 지날 때까지 유지 (m)
     # 회피 계획
