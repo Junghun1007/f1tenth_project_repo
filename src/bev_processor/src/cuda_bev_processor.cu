@@ -354,8 +354,7 @@ __global__ void nv12ToBevKernel(
   const float adaptive_maximum_anisotropy,
   const float bev_x_max_m,
   const float meter_per_pixel,
-  std::uint8_t * output_bgr,
-  std::uint8_t * output_valid)
+  std::uint8_t * output_bgr)
 {
   const int output_x = blockIdx.x * blockDim.x + threadIdx.x;
   const int output_y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -364,7 +363,6 @@ __global__ void nv12ToBevKernel(
   }
 
   const int output_index = output_y * output_width + output_x;
-  if (output_valid) {output_valid[output_index] = 0U;}
   const float stabilized_x = map_x[output_index];
   const float stabilized_y = map_y[output_index];
   std::uint8_t * destination = output_bgr + output_index * 3;
@@ -480,7 +478,6 @@ __global__ void nv12ToBevKernel(
   destination[0] = output_blue;
   destination[1] = output_green;
   destination[2] = output_red;
-  if (output_valid) {output_valid[output_index] = 1U;}
 }
 
 class DeviceOutputPool final :
@@ -643,15 +640,13 @@ public:
     const cv::Mat & map_x,
     const cv::Mat & map_y,
     const BevInterpolation interpolation,
-    const EdgeAdaptiveConfig & edge_adaptive_config,
-    const bool export_validity)
+    const EdgeAdaptiveConfig & edge_adaptive_config)
   : input_width_(input_width),
     input_height_(input_height),
     output_width_(map_x.cols),
     output_height_(map_x.rows),
     interpolation_(interpolation),
-    edge_adaptive_config_(edge_adaptive_config),
-    export_validity_(export_validity)
+    edge_adaptive_config_(edge_adaptive_config)
   {
     if (
       input_width_ <= 0 || input_height_ <= 0 ||
@@ -692,7 +687,7 @@ public:
         static_cast<std::size_t>(output_height_) * sizeof(float);
       const std::size_t output_bytes =
         static_cast<std::size_t>(output_width_) *
-        static_cast<std::size_t>(output_height_) * (export_validity_ ? 4U : 3U);
+        static_cast<std::size_t>(output_height_) * 3U;
       checkCuda(
         cudaMalloc(
           reinterpret_cast<void **>(&device_nv12_),
@@ -831,9 +826,6 @@ private:
     const auto device_owner = output_pool_->acquire();
     auto * device_output = static_cast<std::uint8_t *>(
       const_cast<void *>(device_owner.get()));
-    const std::size_t output_bytes =
-      static_cast<std::size_t>(output_width_) * static_cast<std::size_t>(output_height_) * 3U;
-    auto * device_valid = export_validity_ ? device_output + output_bytes : nullptr;
     checkCuda(
       cudaMemcpyAsync(
         device_stabilized_to_source_,
@@ -869,15 +861,17 @@ private:
       static_cast<float>(edge_adaptive_config_.maximum_anisotropy),
       static_cast<float>(edge_adaptive_config_.bev_x_max_m),
       static_cast<float>(edge_adaptive_config_.meter_per_pixel),
-      device_output, device_valid);
+      device_output);
     checkCuda(cudaGetLastError(), "launch NV12-to-BEV kernel");
 
 
     CudaBevResult output;
     output.device_bgr = device_output;
-    output.device_valid = device_valid;
     output.device_stride = static_cast<std::size_t>(output_width_) * 3U;
     output.device_owner = device_owner;
+    const std::size_t output_bytes =
+      static_cast<std::size_t>(output_width_) *
+      static_cast<std::size_t>(output_height_) * 3U;
     if (download_to_host) {
       output.bgr.create(output_height_, output_width_, CV_8UC3);
       checkCuda(
@@ -939,7 +933,6 @@ private:
   int output_height_;
   BevInterpolation interpolation_;
   EdgeAdaptiveConfig edge_adaptive_config_;
-  bool export_validity_;
   std::string device_name_;
   cudaStream_t stream_{nullptr};
   std::uint8_t * device_nv12_{nullptr};
@@ -957,11 +950,10 @@ CudaBevProcessor::CudaBevProcessor(
   const cv::Mat & map_x,
   const cv::Mat & map_y,
   const BevInterpolation interpolation,
-  const EdgeAdaptiveConfig & edge_adaptive_config,
-  const bool export_validity)
+  const EdgeAdaptiveConfig & edge_adaptive_config)
 : impl_(std::make_unique<Impl>(
     input_width, input_height, map_x, map_y, interpolation,
-    edge_adaptive_config, export_validity))
+    edge_adaptive_config))
 {
 }
 

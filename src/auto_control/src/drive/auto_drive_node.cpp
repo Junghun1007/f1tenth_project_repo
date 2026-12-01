@@ -230,18 +230,6 @@ public:
       {v5, "int8", ir_baseline, ir_baseline_precision},
       {c3_int8, "int8", c3_int8, "int8"},
       {c3_fp32, "fp32", c3_fp32, "fp32"}}};
-    const bool long_range = declare_parameter<bool>("lane_long_range_mode", false);
-    web_bev_x_max_m_ = declare_parameter<double>("web.bev_x_max_m", long_range ? 3.5 : 3.0);
-    web_bev_y_half_m_ = declare_parameter<double>("web.bev_y_half_m", long_range ? 0.9 : 0.6);
-    if (long_range) {
-      // RGB and tunnel IR both use a 1 cm grid with the front axle at x=0.
-      web_long_range_bev_size_ = cv::Size(std::lround(200 * web_bev_y_half_m_),
-                                         std::lround(100 * web_bev_x_max_m_));
-      for (auto & model : lane_models_) {
-        model.rgb_path = v5;
-        model.rgb_precision = "int8";
-      }
-    }
     tunnel_enabled_ = declare_parameter<bool>("tunnel.enabled", false);
     publish_tunnel_runtime_settings();
     ir_model_nodes_ = declare_parameter<std::vector<std::string>>("inspection.ir_model_nodes",
@@ -732,13 +720,7 @@ private:
         ir = std::move(ir_bev_pending_);
         ir_bev_pending_ = cv::Mat();
       }
-      if (!ir.empty()) {
-        // Place the narrower IR image on the same metric grid as the RGB stream.
-        const int top = web_long_range_bev_size_.height - ir.rows;
-        const int sides = web_long_range_bev_size_.width - ir.cols;
-        if (top >= 0 && sides >= 0) {
-          cv::copyMakeBorder(ir, ir, top, 0, sides / 2, sides - sides / 2, cv::BORDER_CONSTANT);
-        }
+      if (!ir.empty()) {   // IR BEV 120×300 → 2배 확대
         cv::Mat big;
         cv::resize(ir, big, {}, 2.0, 2.0, cv::INTER_NEAREST);
         std::vector<std::uint8_t> jpeg;
@@ -1192,10 +1174,6 @@ private:
         x << "}";
       }
       x << ",\"lane_models\":" << lane_models_json();
-      if (full) {
-        x << ",\"bev\":{\"x_max_m\":" << web_bev_x_max_m_
-          << ",\"y_half_m\":" << web_bev_y_half_m_ << "}";
-      }
       if (tunnel_enabled_) x << ",\"tcn\":" << tcn_telemetry_.json(now - t_start_);
       x << ",\"camera_exposure\":" << camera_exposure_json();
       {   // 단계별 연산의 목표 FPS와 TCN 입력 FPS (TCN 노드가 잰 값, 1초 넘게 보고가 없으면 null)
@@ -1415,8 +1393,6 @@ private:
   acd::ModelConfig models_;
   std::array<acd::SegModelConfig, 3> seg_models_;
   double camera_yaw_deg_{0}, fixed_view_zoom_{1.25};
-  double web_bev_x_max_m_{3.0}, web_bev_y_half_m_{0.6};
-  cv::Size web_long_range_bev_size_;
   std::string params_save_path_, lane_model_node_;
   struct LaneModelChoice { std::string rgb_path, rgb_precision, ir_path, ir_precision; };
   std::array<LaneModelChoice, 4> lane_models_;   // lane.model 0..3 (settings.cpp 옵션과 같은 순서)

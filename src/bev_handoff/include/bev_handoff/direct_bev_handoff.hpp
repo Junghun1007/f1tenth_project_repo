@@ -23,8 +23,6 @@ struct DirectBevFrame
   // Optional cached download. Call only on a GUI/capture thread, never inference.
   std::function<cv::Mat()> download_bgr;
   const std::uint8_t * device_bgr{nullptr};
-  // Optional packed width-by-height validity plane in the same owned allocation.
-  const std::uint8_t * device_valid{nullptr};
   std::size_t device_stride{0U};
   int width{0};
   int height{0};

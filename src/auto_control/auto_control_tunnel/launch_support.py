@@ -117,13 +117,9 @@ def integrated_nodes(rgb_detector, controller, context):
         bev_x_max_m=float(context.launch_configurations.get('ml_bev_x_max_m', 3.)),
         bev_y_max_m=float(context.launch_configurations.get('ml_bev_y_max_m', .6)),
         bev_meter_per_pixel=float(context.launch_configurations.get('ml_bev_meter_per_pixel', .01)))
-    long_range = rgb_detector.get('long_range_mode', False)
-    if long_range:
-        selector_parameters.update(ir_bev_x_max_m=3., ir_bev_y_max_m=.6)
     components = [
         ComposableNode(package='ir_camera_driver', plugin='ir_camera_driver::SharedIrBevNode',
                        name='shared_ir_bev', parameters=[{'validation_mode': validation, 'standby_fps': 0.0, 'active_fps': 30.0,
-                                                          'long_range_mode': long_range,
                                                           'model_input_topic': ir['input_topic']}]),
         ComposableNode(package='line_detactor', plugin='line_detactor::LineDetactorNode',
                        name='ir_line_detactor', parameters=[ir],

@@ -12,8 +12,8 @@ document.getElementById("sceneLabel").hidden = !DEMO;
 sceneChoice.value = qs.get("scene") || "";
 if (DEMO) document.querySelector(".save-hint").textContent = "현재 데모 적용값을 YAML 파일로 다운로드";
 const $ = (id) => document.getElementById(id);
-// 기본 BEV는 x 0~3 m, y ±0.6 m. 라이브 세션의 실제 범위는 텔레메트리에서 받는다.
-const BEV = { xMax: 3.0, xMin: -0.5, yHalf: 0.6, pxPerM: 200 };
+// 표시 범위 (m): BEV 영상은 x 0~3 m, y ±0.6 m (120×300, 1 px = 1 cm). 아래 0.5 m는 차량 표시용 여백
+const BEV = { xMax: 3.0, xMin: -0.5, yHalf: 0.6, imageXMin: 0.0, pxPerM: 200 };
 const BEV_AXIS_HEIGHT = 24;
 const READY_LABEL = {
   attitude_ok: "카메라 자세", lane_model_ready: "차선 모델", yolo_model_ready: "YOLO 모델",
@@ -133,23 +133,13 @@ async function loadParams() {
 const cv = $("bev");
 const ctx = cv.getContext("2d");
 const scale = BEV.pxPerM;                                 // 오버레이·배경 공통 축척 (px/m)
-let bevXMax, bevYHalf;
-function setBevRange(geometry) {
-  const xMax = geometry?.x_max_m, yHalf = geometry?.y_half_m;
-  const valid = Number.isFinite(xMax) && xMax > 0 && Number.isFinite(yHalf) && yHalf > 0;
-  const nextX = valid ? xMax : BEV.xMax, nextY = valid ? yHalf : BEV.yHalf;
-  if (nextX === bevXMax && nextY === bevYHalf) return;
-  bevXMax = nextX;
-  bevYHalf = nextY;
-  cv.width = Math.round(2 * bevYHalf * scale);
-  cv.height = Math.round((bevXMax - BEV.xMin) * scale) + BEV_AXIS_HEIGHT;
-  $("bevRange").textContent = `앞차축 기준 0~${bevXMax} m · ±${bevYHalf} m`;
-}
-setBevRange();
-function P(x, y) { return [(bevYHalf - y) * scale, (bevXMax - x) * scale]; }
+const plotHeight = Math.round((BEV.xMax - BEV.xMin) * scale);
+cv.width = Math.round(2 * BEV.yHalf * scale);
+cv.height = plotHeight + BEV_AXIS_HEIGHT;
+function P(x, y) { return [(BEV.yHalf - y) * scale, (BEV.xMax - x) * scale]; }
 // 배경 BEV 영상을 그릴 캔버스 영역: 오버레이와 같은 P로 계산해 항상 겹친다
 function bevImageRect() {
-  const [x0, y0] = P(bevXMax, bevYHalf), [x1, y1] = P(0, -bevYHalf);
+  const [x0, y0] = P(BEV.xMax, BEV.yHalf), [x1, y1] = P(BEV.imageXMin, -BEV.yHalf);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
@@ -194,8 +184,6 @@ function box(x, y, len, wid, yaw, fill, stroke, dash) {
 }
 
 function drawBev(f) {
-  setBevRange(f?.bev);
-  const plotHeight = cv.height - BEV_AXIS_HEIGHT;
   const img = $("bevImg");
   const bg = $("togBev").checked && img.complete && img.naturalWidth > 0;
   ctx.fillStyle = "#0a0d10";
@@ -210,14 +198,14 @@ function drawBev(f) {
   ctx.fillRect(0, plotHeight, cv.width, BEV_AXIS_HEIGHT);
   ctx.strokeStyle = bg ? "rgba(255,255,255,.18)" : "#1d242c"; ctx.fillStyle = bg ? "rgba(255,255,255,.7)" : "#55606b";
   ctx.font = "11px sans-serif"; ctx.lineWidth = 1;
-  for (let x = 0; x <= bevXMax + 1e-6; x += 0.5) {
+  for (let x = 0; x <= BEV.xMax + 1e-6; x += 0.5) {
     const [, v] = P(x, 0); ctx.beginPath(); ctx.moveTo(0, v); ctx.lineTo(cv.width, v); ctx.stroke();
     ctx.fillText(x.toFixed(1) + " m", 4, Math.max(12, v - 3));
   }
   ctx.font = "12px sans-serif";
   ctx.textAlign = "center";
   ctx.fillStyle = "#c2cdd7";
-  const lateralTicks = Math.floor(bevYHalf / 0.25);
+  const lateralTicks = Math.floor(BEV.yHalf / 0.25);
   for (let i = lateralTicks; i >= -lateralTicks; i--) {
     const y = i * 0.25;
     const [u] = P(0, y);
@@ -250,10 +238,10 @@ function drawBev(f) {
   // 화면 밖 기억 콘: 가장자리에 화살표 + 거리 (계획이 왜 켜졌는지 보이게)
   let off = 0;
   for (const m of memory) {
-    const inside = m.x >= BEV.xMin && m.x <= bevXMax && Math.abs(m.y) <= bevYHalf;
+    const inside = m.x >= BEV.xMin && m.x <= BEV.xMax && Math.abs(m.y) <= BEV.yHalf;
     if (inside) continue;
     off++;
-    const cx = Math.min(bevXMax - 0.05, Math.max(BEV.xMin + 0.05, m.x)), cy = Math.min(bevYHalf - 0.03, Math.max(-bevYHalf + 0.03, m.y));
+    const cx = Math.min(BEV.xMax - 0.05, Math.max(BEV.xMin + 0.05, m.x)), cy = Math.min(BEV.yHalf - 0.03, Math.max(-BEV.yHalf + 0.03, m.y));
     const [u, v] = P(cx, cy);
     const [u0, v0] = P(0, 0);
     const a = Math.atan2(v - v0, u - u0);

@@ -24,7 +24,6 @@ public:
   : Node("shared_ir_bev", options)
   {
     validation_=declare_parameter<bool>("validation_mode",true);
-    long_range_mode_=declare_parameter<bool>("long_range_mode",false);
     RCLCPP_INFO(get_logger(),"IR BEV mode=%s",
       validation_ ? "standalone validation; stamp=BEV publication" : "guarded; stamp=camera capture");
     standby_=declare_parameter<double>("standby_fps",0.0);
@@ -97,19 +96,13 @@ private:
     if (frame->captured_at<=last_) {return;}
     try {
       if (!projector_ || frame->mono.size()!=projector_input_size_) {
-        // Only the mount pose is reused. Tunnel IR always projects its own 120x300 grid.
-        const IrBevConfig ir_grid;
-        const int width = long_range_mode_ ? 180 : ir_grid.output_width;
-        const int height = long_range_mode_ ? 350 : ir_grid.output_height;
-        const double x_max = long_range_mode_ ? 3.5 : ir_grid.x_max_m;
-        const double y_max = long_range_mode_ ? .9 : ir_grid.y_max_m;
-        if (reference->width!=width || reference->height!=height ||
-          std::abs(reference->x_min-ir_grid.x_min_m)>1e-8 || std::abs(reference->x_max-x_max)>1e-8 ||
-          std::abs(reference->y_min+y_max)>1e-8 || std::abs(reference->y_max-y_max)>1e-8 ||
-          std::abs(reference->meter_per_pixel-ir_grid.meter_per_pixel)>1e-8) {
-          throw std::runtime_error("Shared IR BEV requires the configured front-axle RGB grid at 1cm/pixel");
+        if (reference->width!=120 || reference->height!=300 ||
+          std::abs(reference->x_min)>1e-8 || std::abs(reference->x_max-3.0)>1e-8 ||
+          std::abs(reference->y_min+.6)>1e-8 || std::abs(reference->y_max-.6)>1e-8 ||
+          std::abs(reference->meter_per_pixel-.01)>1e-8) {
+          throw std::runtime_error("IR model requires shared 120x300 / 1cm / front-axle geometry");
         }
-        projector_=std::make_unique<IrBevProjector>(ir_grid);
+        projector_=std::make_unique<IrBevProjector>(IrBevConfig{});
         const auto & k=frame->intrinsics;
         projector_->configure(k[0],k[1],k[2],k[3],frame->mono.cols,frame->mono.rows,
           frame->rgb_from_view,frame->view_center_rgb_m,frame->distortion);
@@ -153,7 +146,7 @@ private:
     }
   }
   double standby_,active_;
-  bool inside_{false},validation_{false},long_range_mode_{false};
+  bool inside_{false},validation_{false};
   Clock::time_point last_{},retry_at_{},diagnostic_started_{};
   std::int64_t last_output_stamp_ns_{0};
   IrFrameRateGate rate_gate_;

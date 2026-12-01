@@ -486,7 +486,6 @@ private:
     declare_parameter<bool>("publish_enabled", true);
     declare_parameter<bool>("direct_output_enabled", false);
     declare_parameter<bool>("direct_host_copy_enabled", false);
-    declare_parameter<bool>("direct_validity_enabled", false);
     declare_parameter<double>("publish_max_fps", 0.0);
     declare_parameter<bool>("preview_enabled", true);
     declare_parameter<double>("preview_max_fps", 60.0);
@@ -616,7 +615,6 @@ private:
       get_parameter("direct_output_enabled").as_bool();
     direct_host_copy_enabled_ =
       get_parameter("direct_host_copy_enabled").as_bool();
-    direct_validity_enabled_ = get_parameter("direct_validity_enabled").as_bool();
     publish_max_fps_ = get_parameter("publish_max_fps").as_double();
     preview_enabled_ = get_parameter("preview_enabled").as_bool();
     preview_max_fps_ = get_parameter("preview_max_fps").as_double();
@@ -1127,7 +1125,7 @@ private:
       BevInterpolation::Adaptive :
       bev_interpolation_ == "bicubic" ?
       BevInterpolation::Bicubic : BevInterpolation::Bilinear,
-      edge_adaptive_config_, direct_validity_enabled_);
+      edge_adaptive_config_);
 
     const int valid_pixels = cv::countNonZero(lut.valid_mask);
     const int output_pixels =
@@ -1355,7 +1353,6 @@ private:
         // direct_host_copy_enabled는 차선 검출기 화면 겹침 프리뷰용 (그쪽에서만 실제로 내려받음)
         output->download_bgr=std::move(cuda_result.download_bgr);
         output->device_bgr = cuda_result.device_bgr;
-        output->device_valid = cuda_result.device_valid;
         output->device_stride = cuda_result.device_stride;
         output->width = bev_config_.output_width;
         output->height = bev_config_.output_height;
@@ -2210,7 +2207,6 @@ private:
   bool publish_enabled_{true};
   bool direct_output_enabled_{false};
   bool direct_host_copy_enabled_{false};
-  bool direct_validity_enabled_{false};
   double publish_max_fps_{0.0};
   bool preview_enabled_{true};
   double preview_max_fps_{60.0};
