@@ -97,3 +97,13 @@ describe("session control commands", () => {
   it("kill kills the session", () => expect(killCommand("jl_a")).toBe("tmux kill-session -t jl_a"));
   it("attach attaches", () => expect(attachCommand("jl_a")).toBe("tmux attach -t jl_a"));
 });
+
+describe("auto_drive default preset", () => {
+  it("passes tunnel, boundary_return and traffic light options", async () => {
+    const { defaultPresets } = await import("../src/core/presets");
+    const p = defaultPresets().find((x) => x.id === "auto_drive")!;
+    expect(rosCommand(p)).toBe(
+      "ros2 launch vehicle_bringup auto_drive.launch.py mode:=drive tunnel_enabled:=true tunnel_valid_handover:=true tunnel_inside_rgb_fps:=15 boundary_return:=true traffic_light_enabled:=true adaptive_avoidance:=false",
+    );
+  });
+});

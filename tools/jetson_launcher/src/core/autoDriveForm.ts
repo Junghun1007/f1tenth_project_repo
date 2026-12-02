@@ -12,6 +12,10 @@ export interface FormField {
 export const AUTO_DRIVE_FIELDS: FormField[] = [
   { key: "mode", label: "mode", type: "select", options: ["", "drive", "detect"] },
   { key: "tunnel_enabled", label: "tunnel_enabled", type: "bool" },
+  { key: "tunnel_valid_handover", label: "tunnel_valid_handover", type: "bool" },
+  { key: "tunnel_inside_rgb_fps", label: "tunnel_inside_rgb_fps", type: "number", placeholder: "15" },
+  { key: "boundary_return", label: "boundary_return", type: "bool" },
+  { key: "traffic_light_enabled", label: "traffic_light_enabled", type: "bool" },
   { key: "speed_mps", label: "speed_mps", type: "number", placeholder: "inherit" },
   { key: "min_speed_mps", label: "min_speed_mps", type: "number", placeholder: "inherit" },
   { key: "adaptive_avoidance", label: "adaptive_avoidance", type: "bool" },
