@@ -40,16 +40,19 @@ public:
   void stop();
   int port() const { return port_; }
 
-  void publish_telemetry(std::string json);
+  // lite=true: 라이트 보기 클라이언트(/api/events?lite=1)에만 가는 작은 텔레메트리
+  void publish_telemetry(std::string json, bool lite = false);
   void publish_jpeg(const std::string & stream, std::vector<std::uint8_t> jpeg);   // "bev" | "camera"
 
   int client_count(double now) const;
-  bool preview_wanted(double now) const;                              // 살아 있는 클라이언트 중 하나라도 프리뷰 켬
+  bool wants(double now, bool lite) const;                            // 살아 있는 일반(false)·라이트(true) 클라이언트가 있는지
+  bool preview_wanted(double now) const;                              // 살아 있는 일반 클라이언트 중 하나라도 프리뷰 켬
   bool stream_wanted(const std::string & stream, double now) const;   // 프리뷰+해당 보기 켬, MJPEG 연결 열림
   void set_client_timeout(double s) { std::lock_guard<std::mutex> l(mutex_); timeout_ = s; }
 
 private:
-  struct Client { double last{0}; bool preview{true}, bev{false}, camera{false}; };
+  // lite: 출발 점검·중앙 경로·회피 경로만 받는 라이트 보기 (프리뷰·영상·통계를 만들지도 보내지도 않음)
+  struct Client { double last{0}; bool preview{true}, bev{false}, camera{false}, lite{false}; };
   struct Stream { std::vector<std::uint8_t> jpeg; std::uint64_t seq{0}; int viewers{0}; };
   void routes();
   std::string root_, bind_;
@@ -65,6 +68,8 @@ private:
   std::map<std::string, Client> clients_;
   std::string telemetry_;
   std::uint64_t telemetry_seq_{0};
+  std::string lite_telemetry_;
+  std::uint64_t lite_seq_{0};
   std::map<std::string, Stream> streams_;
 };
 

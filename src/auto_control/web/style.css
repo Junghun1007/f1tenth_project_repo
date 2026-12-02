@@ -158,3 +158,9 @@ th { color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--line); 
 .lane-param-section { border-bottom: 1px solid var(--line, #37404b); padding: 2px 0; }
 .lane-param-section > summary { padding: 10px 0; font-weight: 700; cursor: pointer; }
 .lane-preset { margin: 7px 0; }
+
+/* 라이트 보기: 네트워크가 느릴 때 상태와 경로만 */
+.litepanel { max-width: 520px; margin: 0 auto; }
+.litekv { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0; font-size: 13px; color: var(--dim); }
+.litekv b { color: var(--text); font-weight: 600; }
+#liteBev { display: block; width: 100%; max-width: 360px; margin: 0 auto; background: #0a0d10; border-radius: 6px; }

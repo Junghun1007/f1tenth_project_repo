@@ -53,6 +53,8 @@ struct TelemetryFrame {
 };
 
 std::string telemetry_json(const TelemetryFrame & f, std::size_t max_points = 40);
+// 라이트 보기: 상태·출발 점검 + 중앙 경로·회피 경로만 (차선 검출점·콘·속도·통계·사용률 없음). f는 full로 만든 프레임
+std::string telemetry_lite_json(const TelemetryFrame & f, std::size_t max_points = 20);
 
 // TCN 결과 한 건의 연산 시간 (tunnel_tcn_test 보고: inference_wall_ms, processing_ms, source_fps, source_age_at_receive_ms)
 struct TcnTiming {

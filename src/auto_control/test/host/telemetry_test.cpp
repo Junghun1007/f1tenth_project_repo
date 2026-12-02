@@ -57,6 +57,20 @@ TEST(status_only_json_is_small) {
   CHECK(s.size() < 600);
 }
 
+TEST(lite_json_has_only_status_and_paths) {   // 라이트 보기: 출발 점검 + 중앙/회피 경로만
+  auto f = sample();
+  for (int k = 0; k < 200; ++k) f.lane_path.push_back({k * 0.015, 0.0});
+  f.lane_age_s = 0.05;
+  const auto s = telemetry_lite_json(f);
+  const auto j = nlohmann::json::parse(s);
+  CHECK(j["lite"] == true && j["state"] == "DRIVING" && j.contains("readiness") && j.contains("inspection"));
+  CHECK(j["lane"]["path"].size() == 20 && j["plan"]["path"].size() == 2 && j["plan"]["mode"] == "lane");
+  CHECK(!j["lane"].contains("left") && !j["lane"].contains("right"));
+  for (const char * heavy : {"vehicle", "detections", "memory", "stages", "usage", "traffic", "lead", "lon"}) CHECK(!j.contains(heavy));
+  CHECK(s.size() < 1200);
+  CHECK(s.size() < telemetry_json(f).size());
+}
+
 TEST(tunnel_tcn_preserves_events_across_status_updates_and_expires_old_scores) {
   TunnelTcnTelemetry tcn;
   CHECK(nlohmann::json::parse(tcn.json(1.0))["status"] == "WAITING");

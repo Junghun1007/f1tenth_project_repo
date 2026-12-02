@@ -35,7 +35,8 @@
   <button class="btn go" id="btnRec">● 녹화 시작</button>
   <button class="btn stop" id="btnRecStop" disabled>■ 녹화 종료</button>
   <span class="reason" id="recStatus"></span></div></section>
-<section class="railgroup"><h2>화면 표시</h2><div class="switches"><label class="tog main-tog"><input type="checkbox" id="togPreview" checked> 프리뷰</label>
+<section class="railgroup"><h2>화면 표시</h2><div class="switches"><label class="tog main-tog" title="출발 점검·중앙 경로·회피 경로만 받음 (영상·통계·사용률을 Jetson에서 만들지도 보내지도 않음)"><input type="checkbox" id="togLite"> 라이트 모드</label>
+  <label class="tog main-tog"><input type="checkbox" id="togPreview" checked> 프리뷰</label>
   <label class="tog"><input type="checkbox" id="togBev"> BEV 원본</label>
   <label class="tog"><input type="checkbox" id="togCam"> 카메라</label></div></section>
 <button class="btn settings" id="btnParams">파라미터 설정</button>
@@ -46,6 +47,13 @@
   시작·정지·Refit과 연결 감시는 그대로 동작합니다.
   <div class="mini" id="mini"></div>
 </div>
+<section class="panel litepanel" id="litePanel" hidden>
+  <h2>라이트 보기 <small>출발 점검 · 중앙 경로 · 회피 경로 (초당 10회)</small></h2>
+  <div class="mini" id="liteChecks"></div>
+  <div class="litekv" id="liteKv"></div>
+  <canvas id="liteBev"></canvas>
+  <div class="legend"><span><i class="l-center"></i>중앙 경로</span><span><i class="l-plan"></i>회피 경로 (점선=FAIL)</span></div>
+</section>
 <main class="main" id="main">
 <section class="panel bevpanel">
     <h2>BEV <small>앞차축 기준 0~3 m · ±0.6 m</small></h2>

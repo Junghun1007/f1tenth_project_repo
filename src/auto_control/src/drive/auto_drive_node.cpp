@@ -1138,7 +1138,19 @@ private:
   // ------------------------------------------------------------------ 텔레메트리
   void send_telemetry() {
     const double now = acd::now_sec();
-    if (web_->client_count(now) == 0) return;   // 보는 사람이 없으면 아무것도 만들지 않음
+    // 라이트 보기: 상태·출발 점검·중앙/회피 경로만 초당 10회, 라이트 전용 SSE로만 보낸다
+    if (web_->wants(now, true) && now - last_lite_t_ >= 0.1) {
+      last_lite_t_ = now;
+      auto lite = loop_->telemetry(true, now);
+      std::string j = acd::telemetry_lite_json(lite);
+      if (!j.empty() && j.back() == '}') {
+        std::lock_guard<std::mutex> l(status_m_);
+        j.pop_back();
+        j += ",\"handover\":\"" + json_escape(handover_mode_) + "\",\"joystick\":" + (now - last_joy_t_.load() < 1.0 ? "true" : "false") + "}";
+      }
+      web_->publish_telemetry(std::move(j), true);
+    }
+    if (!web_->wants(now, false)) return;   // 일반 보기가 없으면 아무것도 만들지 않음
     const bool full = web_->preview_wanted(now);
     if (!full && now - last_status_t_ < 0.5) return;   // 프리뷰 꺼짐: 상태만 초당 2회
     last_status_t_ = now;
@@ -1482,7 +1494,7 @@ private:
   acd::TunnelTcnTelemetry tcn_telemetry_;   // web_group_에서만 갱신·조회
   double tcn_source_fps_{0}, tcn_source_t_{-1e9};   // web_group_에서만 (TCN 구독·텔레메트리 모두 web_group_)
   double target_rgb_fps_{60}, target_imu_hz_{200}, target_depth_fps_{30};
-  double last_usage_t_{0}, last_status_t_{0}, drive_t0_{0};
+  double last_usage_t_{0}, last_status_t_{0}, last_lite_t_{0}, drive_t0_{0};
   const double t_start_{acd::now_sec()};
   // 점검·상태 (status_m_)
   std::mutex status_m_;

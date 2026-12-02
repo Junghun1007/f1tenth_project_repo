@@ -184,3 +184,31 @@ TEST(bev_stream_wanted_only_with_viewer) {
   viewer.join();
   CHECK(got.find("image/jpeg") != std::string::npos);
 }
+
+TEST(lite_client_gets_only_lite_events_and_no_preview_or_streams) {
+  Fixture f;
+  auto c = f.client();
+  c.Post("/api/view", R"({"client":"lite","lite":true,"preview":false,"bev":true,"camera":true})", "application/json");
+  const double now = now_sec();
+  CHECK(f.server->wants(now, true) && !f.server->wants(now, false));
+  CHECK(!f.server->preview_wanted(now));
+  CHECK(!f.server->stream_wanted("bev", now) && !f.server->stream_wanted("camera", now));
+  std::string got;
+  std::thread reader([&] {
+    auto r = f.client();
+    r.Get("/api/events?lite=1", [&](const char * data, size_t n) {
+      got.append(data, n);
+      return got.find("\"small\"") == std::string::npos;
+    });
+  });
+  for (int k = 0; k < 40 && got.find("small") == std::string::npos; ++k) {
+    f.server->publish_telemetry(R"({"state":"full-heavy"})");
+    f.server->publish_telemetry(R"({"state":"small"})", true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  reader.join();
+  CHECK(got.find("data: {\"state\":\"small\"}") != std::string::npos);
+  CHECK(got.find("full-heavy") == std::string::npos);   // 일반 텔레메트리는 라이트 연결로 나가지 않음
+  c.Post("/api/view", R"({"client":"lite","lite":false,"preview":true})", "application/json");
+  CHECK(!f.server->wants(now_sec(), true) && f.server->preview_wanted(now_sec()));
+}

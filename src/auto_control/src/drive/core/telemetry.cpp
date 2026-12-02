@@ -18,11 +18,9 @@ void points(JsonWriter & w, const char * key, const std::vector<Vec2> & pts, std
   }
   w.end_array();
 }
-}  // namespace
 
-std::string telemetry_json(const TelemetryFrame & f, std::size_t max_points) {
-  JsonWriter w;
-  w.begin_object();
+// 상태·출발 점검 (모든 보기 공통)
+void status_fields(JsonWriter & w, const TelemetryFrame & f) {
   w.key("t").value(f.t, 3).key("state").value(f.state).key("mode").value(f.mode).key("reason").value(f.reason);
   const auto & r = f.readiness;
   w.key("readiness").begin_object()
@@ -45,6 +43,29 @@ std::string telemetry_json(const TelemetryFrame & f, std::size_t max_points) {
     w.key("imu").begin_object().key("status").value(a.imu_status).key("message").value(a.imu_message).end_object();
   w.end_object();
   if (!f.stabilization.empty()) w.key("stabilization").value(f.stabilization);
+}
+}  // namespace
+
+std::string telemetry_lite_json(const TelemetryFrame & f, std::size_t max_points) {
+  JsonWriter w;
+  w.begin_object();
+  status_fields(w, f);
+  w.key("lite").value(true);
+  w.key("lane").begin_object();
+  points(w, "path", f.lane_path, max_points);
+  if (f.lane_age_s >= 0) w.key("age_s").value(f.lane_age_s, 2);
+  w.end_object();
+  w.key("plan").begin_object();
+  points(w, "path", f.plan_path, max_points);
+  w.key("mode").value(f.plan_mode).key("rollout_ok").value(f.rollout_ok).end_object();
+  w.end_object();
+  return w.str();
+}
+
+std::string telemetry_json(const TelemetryFrame & f, std::size_t max_points) {
+  JsonWriter w;
+  w.begin_object();
+  status_fields(w, f);
   if (f.full) {
     const auto & v = f.vehicle;
     w.key("vehicle").begin_object().key("speed").value(v.speed, 3).key("target").value(v.target, 3)

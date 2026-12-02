@@ -42,8 +42,12 @@ void WebServer::stop() {
   if (thread_.joinable()) thread_.join();
 }
 
-void WebServer::publish_telemetry(std::string json) {
-  { std::lock_guard<std::mutex> l(mutex_); telemetry_ = std::move(json); ++telemetry_seq_; }
+void WebServer::publish_telemetry(std::string json, bool lite) {
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    if (lite) { lite_telemetry_ = std::move(json); ++lite_seq_; }
+    else { telemetry_ = std::move(json); ++telemetry_seq_; }
+  }
   cv_.notify_all();
 }
 
@@ -64,9 +68,15 @@ int WebServer::client_count(double now) const {
   return n;
 }
 
+bool WebServer::wants(double now, bool lite) const {
+  std::lock_guard<std::mutex> l(mutex_);
+  for (const auto & [id, c] : clients_) if (now - c.last <= timeout_ && c.lite == lite) return true;
+  return false;
+}
+
 bool WebServer::preview_wanted(double now) const {
   std::lock_guard<std::mutex> l(mutex_);
-  for (const auto & [id, c] : clients_) if (now - c.last <= timeout_ && c.preview) return true;
+  for (const auto & [id, c] : clients_) if (now - c.last <= timeout_ && c.preview && !c.lite) return true;
   return false;
 }
 
@@ -75,7 +85,7 @@ bool WebServer::stream_wanted(const std::string & stream, double now) const {
   const auto it = streams_.find(stream);
   if (it == streams_.end() || it->second.viewers <= 0) return false;
   for (const auto & [id, c] : clients_)
-    if (now - c.last <= timeout_ && c.preview && (stream == "bev" ? c.bev : c.camera)) return true;
+    if (now - c.last <= timeout_ && c.preview && !c.lite && (stream == "bev" ? c.bev : c.camera)) return true;
   return false;
 }
 
@@ -144,18 +154,23 @@ void WebServer::routes() {
     if (const auto * v = j->get("preview"); v && v->kind == JsonValue::Bool) c.preview = v->b;
     if (const auto * v = j->get("bev"); v && v->kind == JsonValue::Bool) c.bev = v->b;
     if (const auto * v = j->get("camera"); v && v->kind == JsonValue::Bool) c.camera = v->b;
+    if (const auto * v = j->get("lite"); v && v->kind == JsonValue::Bool) c.lite = v->b;
     res.set_content(reply_json({true, ""}), "application/json");
   });
-  s.Get("/api/events", [this](const httplib::Request &, httplib::Response & res) {
+  s.Get("/api/events", [this](const httplib::Request & req, httplib::Response & res) {
     res.set_header("Cache-Control", "no-cache");
     auto seen = std::make_shared<std::uint64_t>(0);
-    res.set_chunked_content_provider("text/event-stream", [this, seen](size_t, httplib::DataSink & sink) {
+    // ?lite=1: 라이트 보기 전용 텔레메트리만 보낸다 (일반 텔레메트리는 이 연결로 나가지 않음)
+    const bool lite = req.has_param("lite") && req.get_param_value("lite") == "1";
+    res.set_chunked_content_provider("text/event-stream", [this, seen, lite](size_t, httplib::DataSink & sink) {
       std::string msg;
       {
         std::unique_lock<std::mutex> l(mutex_);
-        cv_.wait_for(l, std::chrono::seconds(1), [&] { return !running_ || telemetry_seq_ != *seen; });
+        const auto & seq = lite ? lite_seq_ : telemetry_seq_;
+        const auto & body = lite ? lite_telemetry_ : telemetry_;
+        cv_.wait_for(l, std::chrono::seconds(1), [&] { return !running_ || seq != *seen; });
         if (!running_) return false;
-        if (telemetry_seq_ != *seen && !telemetry_.empty()) { *seen = telemetry_seq_; msg = "data: " + telemetry_ + "\n\n"; }
+        if (seq != *seen && !body.empty()) { *seen = seq; msg = "data: " + body + "\n\n"; }
         else msg = ": keepalive\n\n";
       }
       return sink.write(msg.data(), msg.size());

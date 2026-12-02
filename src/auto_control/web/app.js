@@ -88,13 +88,27 @@ async function restartCamera(path, body) {
   return result;
 }
 
+let events = null;
+const liteOn = () => $("togLite").checked;
+// 이 브라우저의 보기 설정 (서버는 켠 클라이언트가 있을 때만 프리뷰 데이터를 만들고, 라이트면 라이트 데이터만 만든다)
+function viewSettings() {
+  return liteOn() ? { lite: true, preview: false, bev: false, camera: false }
+    : { lite: false, preview: $("togPreview").checked, bev: $("togBev").checked, camera: $("togCam").checked };
+}
+// 라이트 모드는 별도 SSE(/api/events?lite=1)로 받는다: 일반 텔레메트리는 이 브라우저로 오지 않음
+function openEvents() {
+  if (events) events.close();
+  latest = null;
+  events = new EventSource(liteOn() ? "/api/events?lite=1" : "/api/events");
+  events.onmessage = (ev) => { latest = JSON.parse(ev.data); setLink(true); render(); };
+  events.onerror = () => setLink(false);
+  events.onopen = () => post("/api/view", viewSettings());   // 노드가 다시 시작돼도 라이트 설정을 다시 알림
+}
+
 function connect() {
-  const es = new EventSource("/api/events");
-  es.onmessage = (ev) => { latest = JSON.parse(ev.data); setLink(true); render(); };
-  es.onerror = () => setLink(false);
+  post("/api/view", viewSettings());
+  openEvents();
   setInterval(() => post("/api/heartbeat", { client: clientId }), 200);
-  // 이 브라우저의 보기 설정을 서버에 알림 (서버는 켠 클라이언트가 있을 때만 프리뷰 데이터를 만든다)
-  post("/api/view", { preview: $("togPreview").checked, bev: $("togBev").checked, camera: $("togCam").checked });
 }
 
 function setLink(ok) {
@@ -102,7 +116,7 @@ function setLink(ok) {
   if (ok && cameraResetReconnect) {
     cameraResetRequest = cameraResetReconnect = cameraResetPending = false;
     $("cameraResetStatus").textContent = "카메라 시작 보정 중";
-    post("/api/view", { preview: $("togPreview").checked, bev: $("togBev").checked, camera: $("togCam").checked });
+    post("/api/view", viewSettings());
     for (const [toggle, img] of [["togBev", "bevImg"], ["togCam", "camImg"]]) {
       if ($(toggle).checked) {
         $(img).removeAttribute("src");
@@ -500,9 +514,65 @@ function renderLaneModels(models, tunnelEnabled) {
   }
 }
 
+// ---------- 라이트 보기 ----------
+const liteCv = $("liteBev");
+const liteCtx = liteCv.getContext("2d");
+liteCv.width = cv.width; liteCv.height = plotHeight;
+function litePath(pts, color, width, dash) {
+  if (!pts || pts.length < 2) return;
+  liteCtx.save();
+  liteCtx.strokeStyle = color; liteCtx.lineWidth = width; liteCtx.lineJoin = "round"; liteCtx.setLineDash(dash || []);
+  liteCtx.beginPath();
+  pts.forEach(([x, y], i) => { const [u, v] = P(x, y); i ? liteCtx.lineTo(u, v) : liteCtx.moveTo(u, v); });
+  liteCtx.stroke(); liteCtx.restore();
+}
+function renderLite(f) {
+  const st = $("stateBadge");
+  st.textContent = f.state; st.className = "state " + f.state;
+  $("reason").textContent = f.reason || "";
+  $("speedValue").textContent = "—";
+  if (f.handover !== undefined) {
+    const h = $("handoverChip"); h.className = "chipx " + f.handover;
+    h.textContent = "전환 " + ({ AUTO: "AUTO", STOPPING: "제동 중", MANUAL: "MANUAL" }[f.handover] || f.handover);
+  }
+  const stopped = ["READY", "MANUAL"].includes(f.state);
+  document.querySelectorAll("#modeSeg button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === f.mode); b.disabled = !stopped; });
+  $("btnStart").disabled = cameraResetRequest || f.inspection?.models?.[1]?.status === "LOADING" ||
+    !(f.mode === "drive" && stopped && Object.values(f.readiness).every(Boolean));
+  $("btnStop").disabled = !["DRIVING", "STOPPING"].includes(f.state);
+  $("liteChecks").innerHTML = Object.entries(f.readiness).map(([k, v]) => `<span class="chip ${v ? "ok" : ""}">${READY_LABEL[k] || k}</span>`).join("");
+  const plan = f.plan || {}, lane = f.lane || {};
+  $("liteKv").innerHTML = [["상태", STATE_LABEL[f.state] || f.state], ["계획", PLAN_LABEL[plan.mode] || plan.mode || "-"],
+    ["롤아웃", plan.mode === "center" ? "-" : plan.rollout_ok ? "OK" : "FAIL → 감속"],
+    ["차선", lane.age_s === undefined ? "없음" : lane.age_s > LANE_STALE_S ? `${lane.age_s.toFixed(1)} s 전` : "수신 중"],
+    ["조이스틱", f.joystick ? "연결" : "없음"]].map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join("");
+  liteCtx.fillStyle = "#0a0d10"; liteCtx.fillRect(0, 0, liteCv.width, liteCv.height);
+  liteCtx.strokeStyle = "#1d242c"; liteCtx.lineWidth = 1;
+  for (let x = 0; x <= BEV.xMax + 1e-6; x += 0.5) { const [, v] = P(x, 0); liteCtx.beginPath(); liteCtx.moveTo(0, v); liteCtx.lineTo(liteCv.width, v); liteCtx.stroke(); }
+  liteCtx.save();
+  liteCtx.globalAlpha = (lane.age_s ?? 0) > LANE_STALE_S ? 0.3 : 1;
+  litePath(lane.path, "#facc15", 2.5, [16, 6]);
+  liteCtx.restore();
+  if (plan.mode !== "center") litePath(plan.path, "#22d3ee", 3, plan.rollout_ok ? [] : [6, 5]);
+  const [u, v] = P(0, 0);   // 앞차축
+  liteCtx.fillStyle = "#e5e7eb"; liteCtx.fillRect(u - 0.1 * scale, v, 0.2 * scale, 0.3 * scale);
+}
+function applyLiteLayout() {
+  const on = liteOn();
+  $("litePanel").hidden = !on;
+  if (on) { $("main").hidden = true; $("offNote").hidden = true; $("camPanel").hidden = true; }
+  $("togPreview").disabled = on;
+  $("togBev").disabled = $("togCam").disabled = on || !$("togPreview").checked;
+}
+
 function render() {
   const f = latest;
   if (!f) return;
+  if (liteOn() || f.lite) {   // 라이트 데이터에는 프리뷰 항목이 없다
+    applyLiteLayout();
+    if (f.lite) renderLite(f);
+    return;
+  }
   const previewOn = $("togPreview").checked;
   $("speedValue").textContent = connected && previewOn && Number.isFinite(f.vehicle?.speed) ? f.vehicle.speed.toFixed(2) : "—";
   if ($("main").classList.contains("preview-off") === previewOn) selectMonitorView(monitorView, previewOn);
@@ -902,6 +972,15 @@ function bind() {
     if (!on) for (const id of ["togBev", "togCam"]) if ($(id).checked) { $(id).checked = false; $(id).dispatchEvent(new Event("change")); }
     post("/api/view", { preview: on }); render();
   });
+  $("togLite").addEventListener("change", () => {
+    const on = liteOn();
+    try { localStorage.setItem("cdt_lite", on ? "1" : "0"); } catch (e) { /* 저장소 없음 */ }
+    if (on) for (const id of ["togBev", "togCam"]) if ($(id).checked) { $(id).checked = false; $(id).dispatchEvent(new Event("change")); }
+    applyLiteLayout();
+    if (DEMO) return;
+    post("/api/view", viewSettings());
+    openEvents();
+  });
   $("togCam").addEventListener("change", () => {
     const on = $("togCam").checked;
     $("camImg").src = on ? (DEMO ? "demo/camera.jpg" : "/api/stream/camera") : "";
@@ -1047,6 +1126,8 @@ bind();
 new ResizeObserver(() => drawTunnelChart(latest?.tcn?.threshold)).observe(tunnelChart);
 $("bevImg").addEventListener("load", () => render());   // 첫 영상이 늦게 와도 배경을 바로 그림
 try { if (localStorage.getItem("cdt_preview") === "0" || qs.get("preview") === "0") $("togPreview").checked = false; } catch (e) { /* 저장소 없음 */ }
+try { if (localStorage.getItem("cdt_lite") === "1" || qs.get("lite") === "1") $("togLite").checked = true; } catch (e) { /* 저장소 없음 */ }
+applyLiteLayout();
 if (qs.get("bev") === "1") { $("togBev").checked = true; $("togBev").dispatchEvent(new Event("change")); }
 if (qs.get("cam") === "1") { $("togCam").checked = true; $("togCam").dispatchEvent(new Event("change")); }
 if (qs.get("params") === "1") openDrawer(true);
