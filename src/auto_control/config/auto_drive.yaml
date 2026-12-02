@@ -87,6 +87,8 @@
     plan.free_max_excess: 0.45       # 차선 밖 회피에서 차체가 차선 밖으로 나갈 최대 거리 (m)
     plan.w_obstacle: 400                # 콘 가까이 벌점 가중치 (녹화로 맞춤, 예전 코드 고정 4000)
     plan.w_offset: 20                   # 중앙선에서 벗어남 벌점 가중치
+    plan.w_offset_free: 20              # ③ 차선 밖: 중앙선에서 벗어남 벌점 (낮추면 늦고 완만하게 복귀)
+    plan.w_lane_linear_free: 4          # ③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐)
     plan.w_slope: 4                   # 경로 기울기 벌점 가중치 (예전 1)
     plan.w_curvature: 0.1             # 경로 곡률 벌점 가중치 (예전 0.08)
     plan.lane_return_distance: 1.2      # 차선 복귀 거리 (m)

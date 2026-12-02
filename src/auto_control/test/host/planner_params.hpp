@@ -14,7 +14,7 @@ inline auto_control::drive::PlannerParams planner_params_from(const nlohmann::js
   p.w_obstacle = q["w_obstacle"]; p.w_lane = q["w_lane"]; p.w_lane_linear = q["w_lane_linear"];
   p.lane_quad_cap = q["lane_quad_cap"]; p.w_lane_linear_free = q["w_lane_linear_free"];
   p.lane_tolerance = q["lane_tolerance"]; p.lane_return_distance = q["lane_return_distance"];
-  p.w_offset = q["w_offset"]; p.w_slope = q["w_slope"]; p.w_curvature = q["w_curvature"]; p.max_curvature = q["max_curvature"];
+  p.w_offset = q["w_offset"]; p.w_offset_free = p.w_offset; p.w_slope = q["w_slope"]; p.w_curvature = q["w_curvature"]; p.max_curvature = q["max_curvature"];
   p.rollout_sec = q["rollout_sec"]; p.rollout_retry_margin = q["rollout_retry_margin"]; p.backward_extension = q["backward_extension"];
   const auto & v = P["vehicle"];
   p.wheelbase = v["wheelbase"]; p.length = v["length"]; p.width = v["width"]; p.rear_overhang = v["rear_overhang"];

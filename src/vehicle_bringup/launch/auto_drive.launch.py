@@ -584,9 +584,9 @@ def generate_launch_description():
         DeclareLaunchArgument("joy_enabled", default_value="true"),
         DeclareLaunchArgument("controller_name_contains", default_value="8BitDo"),
         DeclareLaunchArgument("dynamics_enabled", default_value="true"),
-        DeclareLaunchArgument("erpm_source", default_value="uart",
-                              description="uart: 기존 (vesc_bridge ERPM + Python vehicle_dynamics) | "
-                                          "can: VESC CAN 상태 메시지를 C++로 직접 읽음 (CAN 끊기면 UART로 자동 전환)"),
+        DeclareLaunchArgument("erpm_source", default_value="can",
+                              description="can(기본): VESC CAN 상태 메시지를 C++로 직접 읽음 (CAN 끊기면 UART로 자동 전환) | "
+                                          "uart: 기존 (vesc_bridge ERPM + Python vehicle_dynamics)"),
         DeclareLaunchArgument("can_backend", default_value="slcan",
                               description="erpm_source:=can의 CAN 장치: slcan (CANable 2 USB 시리얼, slcan_channel) | "
                                           "socketcan (커널 can_interface, 예: can0)"),

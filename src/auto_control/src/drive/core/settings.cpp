@@ -178,6 +178,8 @@ void register_params(ParamRegistry & r) {
   // 경로 모양 가중치 (예전엔 코드 고정). 수동 주행 녹화 6회를 다시 돌려 계획 경로가 사람 경로와 가장 비슷한 값으로 맞춤 (tools/fit_planner)
   o("회피 계획", "plan.w_obstacle", "콘 가까이 벌점 가중치 (권장 여유 안쪽을 얼마나 피할지)", "", 10, 40000, 400);
   o("회피 계획", "plan.w_offset", "기준 경로(중앙선)에서 벗어남 벌점 가중치", "", 0.1, 500, 20);
+  o("회피 계획", "plan.w_offset_free", "③ 차선 밖: 중앙선에서 벗어남 벌점 가중치 (낮추면 차선 밖에서 늦고 완만하게 복귀)", "", 0.1, 500, 20);
+  o("회피 계획", "plan.w_lane_linear_free", "③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐)", "", 0, 100, 4);
   o("회피 계획", "plan.w_slope", "경로 기울기(옆으로 꺾임) 벌점 가중치", "", 0, 50, 4);
   o("회피 계획", "plan.w_curvature", "경로 곡률(급한 꺾임) 벌점 가중치", "", 0, 2, 0.1);
   o("회피 계획", "plan.lane_return_distance", "차선 복귀 거리", "m", 0.1, 3, 1.2);
@@ -345,6 +347,8 @@ Settings settings_from(const ParamRegistry & r) {
   p.activation_margin = g("plan.activation_margin_m");
   p.w_obstacle = g("plan.w_obstacle");
   p.w_offset = g("plan.w_offset");
+  p.w_offset_free = g("plan.w_offset_free");
+  p.w_lane_linear_free = g("plan.w_lane_linear_free");
   p.w_slope = g("plan.w_slope");
   p.w_curvature = g("plan.w_curvature");
   p.free_max_excess = g("plan.free_max_excess");

@@ -200,8 +200,9 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true corner_pla
   python3 src/auto_control/tools/analyze_stops.py ~/auto_control_data/manual/<녹화 폴더>   (경로는 녹화 종료 메시지에 나옴)
   → 정지별 정지선 인식 거리·duty 감속·굴러감 감속·비상 제동·정차 위치·초록불→출발 시간과 설정 추천 (control.csv 사용)
 
-ERPM 경로 (기본 erpm_source:=uart = 기존 vesc_bridge UART + Python vehicle_dynamics):
-  erpm_source:=can                VESC CAN 상태 메시지를 C++로 직접 읽음 (vesc_can_odometry). CAN이 0.2 s 끊기면 UART로 자동 전환
+ERPM 경로 (기본 erpm_source:=can):
+  erpm_source:=can (기본)         VESC CAN 상태 메시지를 C++로 직접 읽음 (vesc_can_odometry). CAN이 0.2 s 끊기면 UART로 자동 전환
+  erpm_source:=uart               기존 vesc_bridge UART + Python vehicle_dynamics
   can_backend:=slcan              CANable 2 (/dev/ttyACM0, 기본) | socketcan (can0)
   can_controller_id:=auto         VESC CAN 번호 (기본 auto: 처음 STATUS 1을 보낸 VESC, 예: 112). 여러 대면 숫자로 지정
   연결 점검 (auto_drive 끄고): python3 src/vesc_can_odometry/tools/can_check.py

@@ -21,6 +21,7 @@ struct PlannerParams {
   double free_max_excess{1.0};
   double activation_margin{0.05};   // 회피 계획을 켜는 띠 여유 (차체 반폭 + 권장 여유 + 콘 반폭에 더함)    // 차선 밖 회피에서 차체가 차선 밖으로 나갈 최대 거리 (m). 1.0 = 시뮬레이터와 같음(사실상 제한 없음), 실차 기본은 settings 0.10
   double w_offset{20}, w_slope{1}, w_curvature{0.08}, max_curvature{3.5};
+  double w_offset_free{20};   // 차선 밖(③) 단계의 기준 경로(중앙선) 벌점: 차선 밖에서 복귀하려는 힘만 따로 조절
   double rollout_sec{1.5}, rollout_retry_margin{0.03}, backward_extension{0.8};
   // 기준선(중앙선) 끝보다 beyond_end_margin 넘게 앞인 콘은 차선 좌표를 믿을 수 없으므로 회피 계획(비용·단계 판정)에서 뺀다.
   // 롤아웃 충돌 검사에는 그대로 넣는다. (코너에서 BEV 옆 끝에 잘린 중앙선을 끝 방향 직선으로 늘려 계산하면

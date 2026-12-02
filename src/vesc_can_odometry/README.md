@@ -12,9 +12,9 @@ VESC가 CAN으로 방송하는 상태 메시지(STATUS 1: ERPM·모터 전류·d
 
 ## 켜고 끄기
 
-`auto_drive.launch.py erpm_source:=can` 일 때만 메인 컨테이너에 올라간다. 기본 `erpm_source:=uart`는 기존과 같다.
+`auto_drive.launch.py`의 기본(`erpm_source:=can`)에서 메인 컨테이너에 올라간다. `erpm_source:=uart`면 기존 경로를 쓴다.
 
-| | `erpm_source:=uart` (기본, 기존) | `erpm_source:=can` (새) |
+| | `erpm_source:=uart` (기존) | `erpm_source:=can` (기본) |
 |---|---|---|
 | auto_drive 오도메트리 ERPM | vesc_bridge UART `/vesc/measured_erpm` (도착 시각) | CAN `/vesc/can/erpm_stamped` (수신 시각). CAN이 0.2 s(`erpm.can_fallback_sec`) 넘게 끊기면 UART로 자동 전환 |
 | 카메라 안정화 가속도 | Python `vehicle_dynamics_node` (80 Hz) | 이 패키지 (CAN 프레임마다) |

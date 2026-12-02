@@ -34,6 +34,7 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
   const double hist_slope = (l0 - rear_sl.y) / std::max(-rear_sl.x, 1e-6);
   const double cur_excess = std::max(0.0, std::max(std::abs(l0), std::abs(rear_sl.y)) + hw - p.lane_half);
   const double w_lin = lane_hard ? p.w_lane_linear : p.w_lane_linear_free;
+  const double w_off = lane_hard ? p.w_offset : p.w_offset_free;   // ①② 차선 안은 그대로, ③ 차선 밖만 따로
   const int n_sub = 4;
   const int win = int(std::ceil(1.2 * ds / dl)) + 1;   // |new_l - prev_l| ≤ 1.2·ds 인 격자 칸 수 (+1 여유, 판정은 아래 조건이 그대로 함)
   const bool pinned = pin && pin->s.size() >= 2 && pin->end_s > 0;
@@ -102,7 +103,7 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
         }
         const double q = std::min(excess, p.lane_quad_cap);
         nd += p.w_lane * q * q + w_lin * excess;
-        nd += p.w_offset * (new_l - ld) * (new_l - ld) * ds;
+        nd += w_off * (new_l - ld) * (new_l - ld) * ds;
         nd += p.w_slope * slope * slope * ds;
         nd += p.w_curvature * curv * curv * ds;
         node[idx] = nd;
