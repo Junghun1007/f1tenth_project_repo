@@ -8,6 +8,7 @@ import { parseRemoteStatus, parseTailscale, REMOTE_STATUS_SCRIPT } from "../core
 import type { Profile, StatusSnapshot } from "../core/types";
 import { NEED_PASSPHRASE, SshManager, type SshConnectOptions } from "./ssh";
 import { tailscaleStatusJson } from "./tailscale";
+import { probe } from "./probe";
 
 export interface ServiceEvents {
   status(s: StatusSnapshot): void;
@@ -117,7 +118,7 @@ export class LauncherService {
   private async pollOnce() {
     const profile = this.profile;
     if (!profile) return;
-    const tsJson = await tailscaleStatusJson();
+    const [tsJson, reach] = await Promise.all([tailscaleStatusJson(), probe(profile.host, profile.port)]);
     const tailscale = parseTailscale(tsJson, profile.host);
     let remote = this.snapshot.remote;
     let error: string | undefined;
@@ -133,7 +134,7 @@ export class LauncherService {
     if (remote) this.detectEnded(remote.sessions.map((s) => s.name));
     const webUrl = this.webLocalPort ? `http://127.0.0.1:${this.webLocalPort}/` : undefined;
     const wasReady = this.snapshot.webReady;
-    this.snapshot = { ssh: this.ssh.state, rttMs: this.snapshot.rttMs, tailscale, remote, webReady, webUrl, error };
+    this.snapshot = { ssh: this.ssh.state, rttMs: this.snapshot.rttMs, tailscale, reach, remote, webReady, webUrl, error };
     this.ev.status(this.snapshot);
     if (webReady !== wasReady) this.ev.webUrl(webReady && webUrl ? webUrl : null);
     if (this.profile === profile) this.schedule(this.slow ? 10000 : 2000);

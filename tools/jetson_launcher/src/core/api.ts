@@ -1,4 +1,4 @@
-import type { Profile, StatusSnapshot, TailscaleState } from "./types";
+import type { Profile, Reach, StatusSnapshot, TailscaleState } from "./types";
 
 export interface Result<T = void> { ok: boolean; value?: T; error?: string }
 
@@ -17,7 +17,10 @@ export interface JlApi {
   };
   connect(profileId: string, passphrase?: string): Promise<Result & { needPassphrase?: boolean }>;
   disconnect(): Promise<void>;
-  tailscale(host: string): Promise<TailscaleState>;
+  /** 앱 종료 */
+  quit(): void;
+  /** 로그인 화면용: 로컬 Tailscale 상태 + 젯슨 SSH 포트 직접 확인 */
+  check(host: string, port: number): Promise<{ tailscale: TailscaleState; reach: Reach }>;
   onWebUrl(cb: (url: string | null) => void): void;
   onStatus(cb: (s: StatusSnapshot) => void): void;
   onSessionEnded(cb: (e: SessionEnded) => void): void;

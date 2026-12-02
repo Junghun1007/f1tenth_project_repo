@@ -26,8 +26,13 @@ export async function runSmoke(win: BrowserWindow, dir: string, web: () => WebCo
     set('lgName', c.name); set('lgHost', c.host); set('lgPort', c.port); set('lgUser', c.user);
     set('lgKey', c.key); set('lgWorkdir', c.workdir); set('lgWebPort', c.webPort);
   })()`);
-  await wait(500);
+  await wait(2500);
   await shot("1-login");
+  if (process.env.JL_SMOKE_QUIT) {
+    // 로그인 화면 [종료] 버튼이 앱을 끝내는지 확인
+    await js(`document.getElementById('lgQuit').click()`);
+    return;
+  }
   await js(`document.getElementById('lgConnect').click()`);
   for (let i = 0; i < 20; i++) {
     await wait(300);

@@ -1,7 +1,7 @@
 import { AUTO_DRIVE_FIELDS } from "../core/autoDriveForm";
 import { rosCommand, sessionName } from "../core/commands";
 import { canStart } from "../core/conflicts";
-import type { Hardware, Preset, Profile, StatusSnapshot } from "../core/types";
+import type { Hardware, Preset, Profile, Reach, StatusSnapshot } from "../core/types";
 import { $, alertBox, confirmBox, elapsed, h, jl, modal, setModalHooks } from "./dom";
 import { closeAllTerminals, initTabs, openTerminal, reattachDead, setWebHidden } from "./tabs";
 
@@ -35,29 +35,46 @@ function readLogin(base: Profile): Profile {
   return p;
 }
 
-let tsTimer = 0;
-function checkTailscale() {
-  clearTimeout(tsTimer);
-  tsTimer = window.setTimeout(async () => {
+/** 로그인 화면: 입력이 바뀌면 바로, 그 뒤로는 2초마다 젯슨 SSH 포트를 직접 확인 */
+let checkTimer = 0;
+let checkSeq = 0;
+function checkTailscale(delay = 300) {
+  clearTimeout(checkTimer);
+  checkTimer = window.setTimeout(async () => {
+    if ($("login").classList.contains("hidden")) return;
     const host = field("lgHost").value.trim();
     const box = $("lgTailscale");
-    if (!host) return box.replaceChildren();
-    const ts = await jl().tailscale(host);
-    box.replaceChildren(...tailscaleBadges(ts.state));
-  }, 300);
+    const seq = ++checkSeq;
+    if (!host) box.replaceChildren();
+    else {
+      const r = await jl().check(host, Number(field("lgPort").value) || 22);
+      // 확인 중에 입력이 바뀌었으면 옛 결과는 버린다
+      if (seq === checkSeq) box.replaceChildren(tailscaleBadge(r.tailscale.state), reachBadge(r.reach));
+    }
+    checkTailscale(2000);
+  }, delay);
 }
 
-function tailscaleBadges(state: string): HTMLElement[] {
-  const map: Record<string, [string, string, string]> = {
-    connected: ["ok", "Tailscale", "젯슨 온라인"],
-    "peer-offline": ["bad", "Tailscale", "젯슨 오프라인"],
-    "local-down": ["bad", "Tailscale 꺼짐", ""],
-    missing: ["", "Tailscale 미설치", ""],
-    unknown: ["", "Tailscale", "이 호스트는 tailnet에 없음"],
-  };
-  const [cls, a, b] = map[state] ?? map.unknown;
-  return [h("span", {}, h("span", { class: `dot ${state === "connected" || state === "peer-offline" ? "ok" : cls}` }), a),
-    ...(b ? [h("span", {}, h("span", { class: `dot ${cls}` }), b)] : [])];
+/** 로컬 Tailscale이 켜져 있는지만 표시 (젯슨 온라인 여부는 reach로 직접 확인) */
+function tailscaleLocal(state: string): [string, string] {
+  if (state === "local-down") return ["bad", "꺼짐"];
+  if (state === "missing") return ["", "미설치"];
+  return ["ok", "켜짐"];
+}
+
+function tailscaleBadge(state: string): HTMLElement {
+  const [cls, label] = tailscaleLocal(state);
+  return h("span", {}, h("span", { class: `dot ${cls}` }), `Tailscale ${label}`);
+}
+
+function reachLabel(r?: Reach): [string, string] {
+  if (!r) return ["", "확인 중"];
+  return r.ok ? ["ok", `응답 · ${r.ms} ms`] : ["bad", "응답 없음"];
+}
+
+function reachBadge(r: Reach): HTMLElement {
+  const [cls, label] = reachLabel(r);
+  return h("span", {}, h("span", { class: `dot ${cls}` }), `젯슨 ${label}`);
 }
 
 async function onConnect(e: Event) {
@@ -115,6 +132,7 @@ async function disconnect() {
   $("main").classList.add("hidden");
   $("login").classList.remove("hidden");
   setWebHidden(true);
+  checkTailscale(0);
 }
 
 function sshLabel(s: StatusSnapshot): [string, string] {
@@ -132,13 +150,15 @@ function renderStatus() {
   const [sc, st] = sshLabel(s);
   $("tbSsh").replaceChildren(h("span", { class: `dot ${sc}` }), `SSH ${st}`);
   const r = s.remote;
-  const ts = { connected: ["ok", "연결됨"], "peer-offline": ["bad", "젯슨 오프라인"], "local-down": ["bad", "꺼짐"], missing: ["", "미설치"], unknown: ["", "알 수 없음"] }[s.tailscale.state] ?? ["", "?"];
+  const ts = tailscaleLocal(s.tailscale.state);
+  const reach = reachLabel(s.reach);
   const nx = !r ? ["", "?"] : r.nxActive === "active" ? ["ok", "켜짐"] : r.nxActive === "inactive" ? ["bad", "꺼짐"] : ["", "미설치"];
   const row = (label: string, cls: string, val: string, warn = false) =>
     h("div", { class: `srow${warn ? " warn" : ""}` }, h("span", {}, label), h("span", {}, cls ? h("span", { class: `dot ${cls}` }) : null, val));
   const viewers = r?.nxViewers ?? 0;
   $("statusRows").replaceChildren(
     row("Tailscale", ts[0], ts[1]),
+    row("젯슨", reach[0], reach[1]),
     row("SSH", sc, st),
     row("NoMachine 서버", nx[0], nx[1]),
     row("화면 수신", "", r ? (viewers ? `${viewers}명` : "없음") : "?", viewers > 0),
@@ -370,7 +390,8 @@ async function init() {
   profiles = await jl().profiles.list();
   fillLogin(profiles[0]);
   $("lgProfile").addEventListener("change", (e) => fillLogin(profiles.find((p) => p.id === (e.target as HTMLSelectElement).value)!));
-  field("lgHost").addEventListener("input", checkTailscale);
+  field("lgHost").addEventListener("input", () => checkTailscale());
+  field("lgPort").addEventListener("input", () => checkTailscale());
   $("loginForm").addEventListener("submit", onConnect);
   $("lgPickKey").addEventListener("click", async () => {
     const k = await jl().profiles.pickKey();
@@ -389,6 +410,7 @@ async function init() {
     fillLogin(profiles[0]);
   });
   $("tbDisconnect").addEventListener("click", disconnect);
+  $("lgQuit").addEventListener("click", () => jl().quit());
   $("nxOff").addEventListener("click", () => setNomachine(false));
   $("nxOn").addEventListener("click", () => setNomachine(true));
   $("presetAdd").addEventListener("click", addPreset);

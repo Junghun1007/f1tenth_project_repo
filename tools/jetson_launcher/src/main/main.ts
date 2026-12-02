@@ -6,6 +6,7 @@ import { LauncherService } from "./service";
 import { KnownHosts, ProfileStore } from "./store";
 import { runSmoke } from "./smoke";
 import { tailscaleStatusJson } from "./tailscale";
+import { probe } from "./probe";
 import { parseTailscale } from "../core/status";
 
 const SMOKE_DIR = process.env.JL_SMOKE_DIR;
@@ -82,7 +83,11 @@ ipcMain.handle("connect", (_e, id: string, passphrase?: string) => {
   return service.connect(p, verifierFor(p), passphrase);
 });
 ipcMain.handle("disconnect", () => service.disconnect());
-ipcMain.handle("tailscale", async (_e, host: string) => parseTailscale(await tailscaleStatusJson(), host));
+ipcMain.on("app:quit", () => win?.close());
+ipcMain.handle("check", async (_e, host: string, port: number) => {
+  const [ts, reach] = await Promise.all([tailscaleStatusJson(), probe(host, port || 22)]);
+  return { tailscale: parseTailscale(ts, host), reach };
+});
 ipcMain.handle("session:start", (_e, profileId: string, presetId: string, opts?: { useDefaults?: boolean }) => {
   const p = store.get(profileId);
   return p ? service.start(p, presetId, opts) : { ok: false, error: "프로필이 없습니다" };

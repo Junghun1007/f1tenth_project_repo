@@ -55,12 +55,19 @@ export interface TailscaleState {
   peerIp?: string;
 }
 
+/** 젯슨 SSH 포트에 직접 연결 시도한 결과 */
+export interface Reach {
+  ok: boolean;
+  ms?: number;
+}
+
 export type SshState = "disconnected" | "connecting" | "connected" | "reconnecting";
 
 export interface StatusSnapshot {
   ssh: SshState;
   rttMs?: number;
   tailscale: TailscaleState;
+  reach?: Reach;
   remote?: RemoteStatus;
   /** 자동 주행 웹 GUI가 응답하는지 */
   webReady: boolean;
