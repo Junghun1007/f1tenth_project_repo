@@ -290,9 +290,6 @@ public:
     duty_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.auto_duty", "auto_drive/auto/duty"), command_qos);
     brake_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.auto_brake_current", "auto_drive/auto/brake_current"), command_qos);
     servo_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.auto_servo_position", "auto_drive/auto/servo_position"), command_qos);
-    // 수동·자동 공통 서보 센터 → 액추에이터 노드(safety_node, 수동 조향·중립)도 같은 값을 씀
-    servo_center_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.servo_center", "/servo_center"), state_qos);
-    publish_servo_center(false);
     request_pub_ = create_publisher<std_msgs::msg::String>(declare_parameter<std::string>("topics.handover_request", "auto_drive/handover/request"),
                                                            rclcpp::QoS(rclcpp::KeepLast(5)).reliable());
     // ---- 차량 입력 ----
@@ -408,6 +405,17 @@ public:
     web_->start();
     RCLCPP_INFO(get_logger(), "auto_control web: http://<jetson-ip>:%d  mode=%s  tunnel=%s", web_->port(), mode.c_str(),
                 tunnel_enabled_ ? "on" : "off");
+    // 수동·자동 공통 서보 센터 → 액추에이터 노드(safety_node, 수동 조향·중립)도 같은 값을 씀.
+    // latched(transient_local)는 컨테이너의 intra-process와 같이 못 쓰므로 끈다. 웹을 켠 뒤에 만들고, 실패해도 주행 노드는 계속 뜬다
+    try {
+      rclcpp::PublisherOptions servo_center_options;
+      servo_center_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+      servo_center_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.servo_center", "/servo_center"),
+        rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(), servo_center_options);
+      publish_servo_center(false);
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(get_logger(), "servo center publisher failed (manual steering keeps its own centre): %s", e.what());
+    }
 
     // ---- 같은 프로세스 영상·깊이 ----
     detect_->camera_wanted = [this] { return web_->stream_wanted("camera", acd::now_sec()); };
@@ -1049,7 +1057,7 @@ private:
   void publish_servo_center(bool save) {
     std_msgs::msg::Float32 m;
     m.data = float(registry_.get("drive.servo_center"));
-    servo_center_pub_->publish(m);
+    if (servo_center_pub_) servo_center_pub_->publish(m);
     if (!save) return;
     std::error_code ec;
     std::filesystem::create_directories(home() + "/auto_control_data", ec);
