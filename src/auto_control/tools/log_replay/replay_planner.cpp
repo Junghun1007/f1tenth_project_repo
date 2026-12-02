@@ -5,8 +5,8 @@
 // 프레임마다 ControlLoop::on_lane과 같은 순서(경계 관측 → 복귀 계획 → 기본 계획 → 따라갈 수 없으면 직전 경로 유지)를
 // 두 번 돌린다.
 //   base: 지금 차량과 같은 계획 (콘별 여유 없음)
-//   c:    C안. ③ 차선 밖 단계에서 콘마다 관측 나이로 권장 여유를 정한다 (c.key=value가 이쪽에만 더해진다)
-// 콘 나이는 cone_obs.csv에서 다시 만든다: 기억 콘 근처(0.1 m)의 관측 중 가장 최근 것. 근처 관측이 없으면 오래된 기억.
+//   c:    방향 기준 여유를 켠 계획 (plan.side_clearance = 1). ③ 차선 밖에서 피하는 쪽 콘에 붙고 안쪽 콘과는 넓게
+//         (c.key=value가 이쪽에만 더해진다)
 // 파라미터: 녹화 params.yaml → param_changes.csv(/auto_drive, 시각 순) → key=value. 출력: 프레임마다 JSON 한 줄.
 #include <algorithm>
 #include <cmath>
@@ -30,7 +30,6 @@ using namespace auto_control::drive;
 namespace {
 
 constexpr double kPlanHoldSec = 0.5;     // control_loop.cpp와 같은 값
-constexpr double kAgeMatch = 0.10;       // 기억 콘 ↔ 관측(mem_x, mem_y) 연결 거리
 
 std::vector<Vec2> parse_pts(const std::string & s) {
   std::vector<Vec2> out;
@@ -106,39 +105,6 @@ bool apply_all(ParamRegistry & reg, const std::map<std::string, double> & v) {
   return ok;
 }
 
-// 기억 콘 나이: 콘 관측 기록을 시각 순으로 훑으며 id별 마지막 관측(시각, 기억 위치)을 갱신
-class AgeTracker {
-public:
-  explicit AgeTracker(const Csv & obs) {
-    for (const auto & r : obs.rows) {
-      Obs o{num(obs.get(r, "t_rgb"), -1), obs.get(r, "id"), {num(obs.get(r, "mem_x"), NAN), num(obs.get(r, "mem_y"), NAN)}};
-      if (o.t >= 0 && std::isfinite(o.mem.x) && std::isfinite(o.mem.y)) rows_.push_back(o);
-    }
-    std::stable_sort(rows_.begin(), rows_.end(), [](const Obs & a, const Obs & b) { return a.t < b.t; });
-  }
-  bool empty() const { return rows_.empty(); }
-  std::vector<double> ages(double t, const std::vector<Vec2> & cones, double old_age) {
-    while (next_ < rows_.size() && rows_[next_].t <= t) {
-      last_[rows_[next_].id] = {rows_[next_].t, rows_[next_].mem};
-      ++next_;
-    }
-    std::vector<double> out;
-    for (const auto & c : cones) {
-      double seen = -1;
-      for (const auto & [id, s] : last_)
-        if (std::hypot(s.second.x - c.x, s.second.y - c.y) < kAgeMatch) seen = std::max(seen, s.first);
-      out.push_back(seen < 0 ? old_age : std::max(0.0, t - seen));
-    }
-    return out;
-  }
-
-private:
-  struct Obs { double t; std::string id; Vec2 mem; };
-  std::vector<Obs> rows_;
-  std::size_t next_{0};
-  std::map<std::string, std::pair<double, Vec2>> last_;
-};
-
 struct Variant {
   Settings s;
   PlannerParams pp;
@@ -148,7 +114,7 @@ struct Variant {
   Pose2 plan_pose;
   double hold_since{-1};
   std::string source{"none"}, decision;
-  bool use_ages{false};
+  bool side{false};
 
   void configure(const Settings & settings) {
     s = settings;
@@ -156,16 +122,14 @@ struct Variant {
     pp.wheelbase = 0.33;
     pp.max_steer_rad = 30.0 * M_PI / 180.0;
     pp.steer_rate_rad_s = s.steering_rate_rad_s;
-    pp.age_clearance = use_ages;   // base = 끔, C안 = 켬 (녹화 설정과 상관없이 비교)
+    pp.side_clearance = side;   // base = 끔, 방향 기준 = 켬 (녹화 설정과 상관없이 비교)
     if (planner) planner->set_params(pp, s.control);
     else planner = std::make_unique<AvoidancePlanner>(pp, s.control);
   }
 };
 
 void step(Variant & v, const LaneObservation & lane, const LaneObservation & lane_, const Pose2 & lane_pose,
-          const Pose2 & pose, double speed, bool driving, bool boundary_on, const std::vector<Vec2> & cones,
-          const std::vector<double> & ages) {
-  const std::vector<double> * cone_ages = v.use_ages && ages.size() == cones.size() && !ages.empty() ? &ages : nullptr;
+          const Pose2 & pose, double speed, bool driving, bool boundary_on, const std::vector<Vec2> & cones) {
   v.decision.clear();
   v.source = "none";
   const bool allow_boundary = boundary_on && driving;
@@ -179,14 +143,14 @@ void step(Variant & v, const LaneObservation & lane, const LaneObservation & lan
     const bool avoiding = v.plan.obstacle_active || v.plan.mode == PlanMode::Free;
     br = v.boundary.observe(lane, pose, approach, avoiding, v.pp);
     const double decel = v.s.lon.mode == 2 ? v.s.lon.duty_only.planning_deceleration_mps2 : v.s.planning_decel;
-    corrected = v.boundary.plan(br, cones, pose, speed, 0.0, v.pp, v.s.control, decel, cone_ages);
+    corrected = v.boundary.plan(br, cones, pose, speed, 0.0, v.pp, v.s.control, decel);
     v.decision = br.decision;
   }
   const bool use_corrected = allow_boundary && br.corrected && br.corrected->valid;
   const PlanResult previous = v.plan;
   const Pose2 previous_pose = v.plan_pose;
   v.plan = v.planner->plan(use_corrected ? *br.corrected : lane_, cones, use_corrected ? pose : lane_pose, speed, 0.0,
-                           nullptr, nullptr, cone_ages);
+                           nullptr, nullptr);
   v.plan_pose = use_corrected ? pose : lane_pose;
   v.source = use_corrected ? "corrected" : "lane";
   if (corrected) {
@@ -267,15 +231,40 @@ std::string esc(const std::string & s) {
   return o;
 }
 
-void put_variant(std::ostream & o, const Variant & v, const std::vector<Vec2> & fresh, const std::vector<Vec2> & old,
+// 차량 좌표 점열의 x에서 y (x 순 정렬, 끝값 고정)
+double lat_at(std::vector<Vec2> pts, double x) {
+  std::sort(pts.begin(), pts.end(), [](const Vec2 & a, const Vec2 & b) { return a.x < b.x; });
+  if (pts.empty()) return 0;
+  if (x <= pts.front().x) return pts.front().y;
+  for (std::size_t i = 1; i < pts.size(); ++i)
+    if (x <= pts[i].x) return pts[i - 1].y + (pts[i].y - pts[i - 1].y) * (x - pts[i - 1].x) / std::max(1e-9, pts[i].x - pts[i - 1].x);
+  return pts.back().y;
+}
+
+// 콘을 이 경로 기준으로 나눈다: 경로와 차선 중앙 사이 = 안쪽(지나치는 장애물), 나머지 = 바깥(피하는 쪽)
+void split_cones(const std::vector<Vec2> & path_world, const std::vector<Vec2> & center_local, const std::vector<Vec2> & cones,
+                 const Pose2 & pose, std::vector<Vec2> & inner, std::vector<Vec2> & outer) {
+  std::vector<Vec2> path;
+  for (const auto & w : path_world) path.push_back(to_local(w, pose));
+  for (const auto & c : cones) {
+    const auto l = to_local(c, pose);
+    if (path.size() < 2 || center_local.size() < 2 || l.x < -0.6 || l.x > 1.8) continue;
+    const double yp = lat_at(path, l.x), yc = lat_at(center_local, l.x);
+    ((l.y - yp) * (yc - yp) > 0 ? inner : outer).push_back(c);
+  }
+}
+
+void put_variant(std::ostream & o, const Variant & v, const std::vector<Vec2> & center_local, const std::vector<Vec2> & cones,
                  const Pose2 & pose) {
   const auto path = world_path(v);
+  std::vector<Vec2> inner, outer;
+  split_cones(path, center_local, cones, pose, inner, outer);
   o << "{\"mode\":\"" << plan_mode_name(v.plan.mode) << "\",\"ok\":" << (v.plan.rollout_ok ? 1 : 0)
     << ",\"active\":" << (v.plan.obstacle_active ? 1 : 0) << ",\"source\":\"" << v.source << "\",\"decision\":\""
-    << esc(v.decision) << "\",\"gapFresh\":";
-  put(o, footprint_gap(path, fresh, v.pp, pose));
-  o << ",\"gapOld\":";
-  put(o, footprint_gap(path, old, v.pp, pose));
+    << esc(v.decision) << "\",\"side\":" << v.planner->free_side() << ",\"gapInner\":";
+  put(o, footprint_gap(path, inner, v.pp, pose));
+  o << ",\"gapOuter\":";
+  put(o, footprint_gap(path, outer, v.pp, pose));
   o << ",\"path\":";
   put_pts(o, path);
   o << '}';
@@ -317,12 +306,11 @@ int main(int argc, char ** argv) {
 
   const Csv frames = read_csv(dir + "/frames.csv");
   const Csv changes = read_csv(dir + "/param_changes.csv");
-  AgeTracker ages_from(read_csv(dir + "/cone_obs.csv"));
   for (const char * k : {"t", "pose_x", "pose_y", "pose_yaw", "left", "right", "path", "cones"})
     if (!frames.has(k)) { std::fprintf(stderr, "frames.csv: missing column %s\n", k); return 2; }
 
   Variant base, cv;
-  cv.use_ages = true;
+  cv.side = true;
   auto configure = [&]() {
     ParamRegistry b;
     register_params(b);
@@ -367,14 +355,11 @@ int main(int argc, char ** argv) {
       lane_ = lane;
       lane_pose = pose;
     }
-    const double old_age = std::max(cv.pp.clearance_age_sec, 1.0);
-    const auto ages = ages_from.ages(t, cones, old_age);
-    step(base, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones, ages);
-    step(cv, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones, ages);
+    step(base, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones);
+    step(cv, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones);
+    std::vector<Vec2> center_local;   // 최근 차선 중앙선을 지금 자세 기준으로
+    for (const auto & q : lane_.center.size() >= 2 ? lane_.center : lane_.path) center_local.push_back(to_local(to_world(q, lane_pose), pose));
 
-    // 지금 보이는 콘(나이 < 기준)과 오래된 기억 콘을 나눠 간격을 잰다
-    std::vector<Vec2> fresh, old;
-    for (std::size_t i = 0; i < cones.size(); ++i) (ages[i] < cv.pp.clearance_age_sec ? fresh : old).push_back(cones[i]);
     std::vector<Vec2> recorded;
     for (const auto & q : parse_pts(frames.get(r, "plan"))) recorded.push_back(to_world(q, pose));
     std::vector<Vec2> left, right;
@@ -395,22 +380,19 @@ int main(int argc, char ** argv) {
     o << ",\"state\":\"" << esc(state) << "\",\"recMode\":\"" << esc(frames.get(r, "plan_mode"))
       << "\",\"recDecision\":\"" << esc(frames.get(r, "boundary_return_decision")) << "\",\"cones\":";
     put_pts(o, cones);
-    o << ",\"ages\":[";
-    for (std::size_t i = 0; i < ages.size(); ++i) { if (i) o << ','; put(o, ages[i], 3); }
-    o << "],\"left\":";
+    o << ",\"left\":";
     put_pts(o, left);
     o << ",\"right\":";
     put_pts(o, right);
     o << ",\"recorded\":";
     put_pts(o, recorded);
     o << ",\"base\":";
-    put_variant(o, base, fresh, old, pose);
+    put_variant(o, base, center_local, cones, pose);
     o << ",\"c\":";
-    put_variant(o, cv, fresh, old, pose);
+    put_variant(o, cv, center_local, cones, pose);
     o << "}\n";
     std::fputs(o.str().c_str(), stdout);
   }
-  std::fprintf(stderr, "%s: %zu frames, boundary_return %s, cone ages %s\n", dir.c_str(), frames.rows.size(),
-               boundary_on ? "on" : "off", ages_from.empty() ? "none (cone_obs.csv missing)" : "from cone_obs.csv");
+  std::fprintf(stderr, "%s: %zu frames, boundary_return %s\n", dir.c_str(), frames.rows.size(), boundary_on ? "on" : "off");
   return 0;
 }

@@ -27,8 +27,7 @@ public:
   // Only a validated correction replaces the normal planner's result for this frame.
   std::optional<PlanResult> plan(BoundaryReturnResult & observation, const std::vector<Vec2> & cones,
                                  const Pose2 & pose, double speed, double steer, const PlannerParams & params,
-                                 const ControlParams & control, double deceleration,
-                                 const std::vector<double> * cone_ages = nullptr) const;
+                                 const ControlParams & control, double deceleration) const;
   void reset() { *this = {}; }
 
 private:

@@ -50,8 +50,6 @@ public:
               const ExpectedVisibleFn & expected, std::vector<std::uint32_t> * ids = nullptr);
   const TrackedCone * find(std::uint32_t id) const;
   std::vector<Vec2> confirmed_world() const;
-  // confirmed_world()와 같은 순서로, now 기준 마지막 관측 이후 시간(s, 0 이상)
-  std::vector<double> confirmed_ages(double now) const;
   const std::vector<TrackedCone> & tracks() const { return tracks_; }
   bool confirmed(const TrackedCone & t) const { return t.hits >= p_.confirm_hits; }
   void clear() { tracks_.clear(); }

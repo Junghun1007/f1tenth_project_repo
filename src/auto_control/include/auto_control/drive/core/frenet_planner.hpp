@@ -16,11 +16,10 @@ struct PlannerParams {
   double hard_clearance{0.015}, soft_clearance{0.06};    // 차선 안 (지그재그 탐색 결과)
   double relaxed_hard_clearance{0.0}, relaxed_soft_clearance{0.04};
   double free_hard_clearance{0.005}, free_soft_clearance{0.10};
-  // ③ 차선 밖 콘마다 권장 여유를 관측 나이로 정한다 (콘 나이를 넘겼을 때만): 방금 본 콘은 free_soft_clearance,
-  // clearance_age_sec 넘게 안 보인 기억 콘(시야 밖, 위치 오차가 쌓임)은 free_soft_clearance_memory. 사이는 선형
-  // age_clearance = false면 끔 (모든 콘이 free_soft_clearance). 시험 단계라 기본 끔
-  bool age_clearance{false};
-  double free_soft_clearance_memory{0.12}, clearance_age_sec{0.5};
+  // ③ 차선 밖 방향 기준 여유 (시험, 기본 끔). 차선을 벗어나는 쪽(피하는 방향)의 콘은 방금 관측된 확실한 기준이라
+  // free_soft_clearance_outer로 붙고, 경로와 차선 중앙 사이(지나치는 장애물, 곧 시야 밖으로 빠짐)의 콘은 free_soft_clearance_inner
+  bool side_clearance{false};
+  double free_soft_clearance_outer{0.05}, free_soft_clearance_inner{0.09};
   double w_obstacle{4000}, w_lane{400}, w_lane_linear{40}, lane_quad_cap{0.06}, w_lane_linear_free{4};
   double lane_tolerance{0.03}, lane_return_distance{0.8};
   double free_max_excess{1.0};
@@ -62,8 +61,7 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
                                     double s_end, double margin_extra, bool lane_hard, bool relaxed,
                                     const DesiredOffset & l_des, const LanePin * pin = nullptr,
                                     const std::vector<double> * cone_soft = nullptr);   // cones_sl과 같은 순서의 콘별 권장 여유 (③만)
-// 관측 나이(s) → ③ 차선 밖 콘별 권장 여유
-double free_soft_for_age(const PlannerParams & p, double age);
+
 
 struct RolloutResult { bool ok{true}; double min_gap{1e9}; };
 RolloutResult rollout_ok(const PlannerParams & p, const ControlParams & c, const std::vector<Vec2> & path_local,

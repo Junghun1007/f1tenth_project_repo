@@ -12,11 +12,6 @@ constexpr double kInf = 1e9;
 int arange_count(double start, double stop, double step) { return std::max(0, int(std::ceil((stop - start) / step))); }
 }  // namespace
 
-double free_soft_for_age(const PlannerParams & p, double age) {
-  const double k = p.clearance_age_sec > 0 ? std::clamp(age / p.clearance_age_sec, 0.0, 1.0) : 1.0;
-  return p.free_soft_clearance + (p.free_soft_clearance_memory - p.free_soft_clearance) * k;
-}
-
 std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rear_sl, const std::vector<Vec2> & cones_sl,
                                     double s_end, double margin_extra, bool lane_hard, bool relaxed,
                                     const DesiredOffset & l_des, const LanePin * pin,

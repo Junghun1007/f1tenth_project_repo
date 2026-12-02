@@ -28,14 +28,15 @@ public:
   // lane: 그 자세에서의 차선 관측, cones_world: 확정 기억 콘(odom), pose: lane 촬영 시점 odom 자세
   // pin: 고정 구간 (기억 방식 2). 고정을 지키는 경로가 없으면 고정 없이, 화면 밖 콘(blind_world)까지 넣고 다시 계획한다
   PlanResult plan(const LaneObservation & lane, const std::vector<Vec2> & cones_world, const Pose2 & pose,
-                  double speed, double steer, const LanePin * pin = nullptr, const std::vector<Vec2> * blind_world = nullptr,
-                  const std::vector<double> * cone_ages = nullptr);   // cones_world와 같은 순서의 관측 나이(s). 없으면 콘별 여유 끔
-  void reset() { last_path_world_.clear(); }
+                  double speed, double steer, const LanePin * pin = nullptr, const std::vector<Vec2> * blind_world = nullptr);
+  void reset() { last_path_world_.clear(); free_side_ = 0; }
+  int free_side() const { return free_side_; }   // ③ 방향 기준 여유에서 지금 피하는 방향 (+1 왼쪽, -1 오른쪽, 0 없음)
 
 private:
   PlannerParams p_;
   ControlParams c_;
   std::vector<Vec2> last_path_world_;
+  int free_side_{0};   // ③이 이어지는 동안 피하는 방향을 유지해 프레임마다 뒤집히지 않게
 };
 
 }  // namespace auto_control::drive

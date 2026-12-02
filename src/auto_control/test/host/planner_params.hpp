@@ -11,7 +11,6 @@ inline auto_control::drive::PlannerParams planner_params_from(const nlohmann::js
   p.hard_clearance = q["hard_clearance"]; p.soft_clearance = q["soft_clearance"];
   p.relaxed_hard_clearance = q["relaxed_hard_clearance"]; p.relaxed_soft_clearance = q["relaxed_soft_clearance"];
   p.free_hard_clearance = q["free_hard_clearance"]; p.free_soft_clearance = q["free_soft_clearance"];
-  p.free_soft_clearance_memory = p.free_soft_clearance;
   p.w_obstacle = q["w_obstacle"]; p.w_lane = q["w_lane"]; p.w_lane_linear = q["w_lane_linear"];
   p.lane_quad_cap = q["lane_quad_cap"]; p.w_lane_linear_free = q["w_lane_linear_free"];
   p.lane_tolerance = q["lane_tolerance"]; p.lane_return_distance = q["lane_return_distance"];

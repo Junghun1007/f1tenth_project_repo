@@ -45,7 +45,7 @@ input[type=range] { flex:1; min-width:160px; }
 <aside>
   <h1>경로 비교 재생 <span style="color:var(--dim);font-weight:normal">· 현재 auto_control</span></h1>
   <select id="log"></select>
-  <h2>C안 (③ 차선 밖 콘별 여유)</h2>
+  <h2>방향 기준 여유 (③ 차선 밖)</h2>
   <div id="cparams"></div>
   <details><summary>공통 회피 파라미터 (base·C 둘 다)</summary><div id="common"></div></details>
   <div class="controls" style="margin-top:10px">
@@ -56,7 +56,7 @@ input[type=range] { flex:1; min-width:160px; }
   <h2>요약</h2>
   <table id="summary"></table>
   <p class="status" style="font-size:11.5px">간격 = 계획 경로(제어기처럼 앞쪽 순 정렬, 앞 1.5 m)를 따라 차체 사각형을 놓았을 때 콘과 최소 거리(근사). 음수는 겹침.
-  보인 콘 = 관측 나이 &lt; 기준 시간, 기억 콘 = 그 이상(시야 밖). 나이는 cone_obs.csv로 복원.</p>
+  안쪽 콘 = 그 경로와 차선 중앙 사이(지나치는 장애물), 바깥 콘 = 그 밖(피하는 쪽). 경로마다 따로 나눈다.</p>
 </aside>
 <main>
   <div class="viewport">
@@ -81,12 +81,12 @@ input[type=range] { flex:1; min-width:160px; }
 'use strict';
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const C_KEYS = ['plan.free_soft_clearance_memory', 'plan.clearance_age_sec'];   // plan.age_clearance는 base 끔·C안 켬으로 고정
-const C_DEFAULT = { 'plan.free_soft_clearance_memory': 0.12 };
+const C_KEYS = ['plan.free_soft_clearance_outer', 'plan.free_soft_clearance_inner'];   // plan.side_clearance는 base 끔·방향 기준 켬으로 고정
+const C_DEFAULT = {};
 const SHARED_FIRST = ['plan.free_soft_clearance', 'plan.free_hard_clearance', 'plan.w_offset_free', 'plan.w_lane_linear_free'];
 const LAYERS = [
-  ['recorded', '기록 경로', '--rec', true], ['base', '재계획 base (현재)', '--base', true], ['c', '재계획 C안', '--c', true],
-  ['lane', '차선', '--left', true], ['cones', '기억 콘 (나이)', '--fresh', true], ['body', '차체', '--dim', true],
+  ['recorded', '기록 경로', '--rec', true], ['base', '재계획 base (현재)', '--base', true], ['c', '재계획 방향 기준', '--c', true],
+  ['lane', '차선', '--left', true], ['cones', '기억 콘', '--fresh', true], ['body', '차체', '--dim', true],
 ];
 let logs = [], params = [], frames = [], index = 0, playing = false, last = 0;
 let view = 'car', zoom = 1, pan = [0, 0], drag = null;
@@ -134,7 +134,7 @@ async function loadParams() {
   params = j.params.filter((p) => p.section === '회피 계획');
   const by = Object.fromEntries(params.map((p) => [p.name, p]));
   for (const k of C_KEYS) if (by[k]) field(by[k], $('cparams'), C_DEFAULT[k] ?? by[k].value);
-  const shared = [...SHARED_FIRST.filter((k) => by[k]), ...params.map((p) => p.name).filter((k) => !SHARED_FIRST.includes(k) && !C_KEYS.includes(k) && k !== 'plan.age_clearance')];
+  const shared = [...SHARED_FIRST.filter((k) => by[k]), ...params.map((p) => p.name).filter((k) => !SHARED_FIRST.includes(k) && !C_KEYS.includes(k) && k !== 'plan.side_clearance')];
   for (const k of shared) field(by[k], $('common'), by[k].value);
 }
 
@@ -165,7 +165,7 @@ async function recalc() {
 
 const differs = (f) => JSON.stringify(f.base.path) !== JSON.stringify(f.c.path);
 function summarize() {
-  const rows = [['', 'base', 'C안']];
+  const rows = [['', 'base', '방향 기준']];
   const count = (fn) => ['base', 'c'].map((v) => frames.filter((f) => fn(f[v])).length);
   const minOf = (k, onlyFree) => ['base', 'c'].map((v) => {
     const xs = frames.filter((f) => !onlyFree || f[v].mode === 'free').map((f) => f[v][k]).filter((x) => x != null);
@@ -175,10 +175,10 @@ function summarize() {
   rows.push(['free 프레임', ...count((v) => v.mode === 'free')]);
   rows.push(['fallback', ...count((v) => v.mode === 'fallback')]);
   rows.push(['롤아웃 실패', ...count((v) => !v.ok)]);
-  rows.push(['free 최소 간격 · 보인 콘', ...minOf('gapFresh', true).map((x) => fmt(x))]);
-  rows.push(['free 최소 간격 · 기억 콘', ...minOf('gapOld', true).map((x) => fmt(x))]);
-  rows.push(['겹침 프레임 · 보인 콘', ...neg('gapFresh')]);
-  rows.push(['겹침 프레임 · 기억 콘', ...neg('gapOld')]);
+  rows.push(['free 최소 간격 · 안쪽 콘', ...minOf('gapInner', true).map((x) => fmt(x))]);
+  rows.push(['free 최소 간격 · 바깥 콘', ...minOf('gapOuter', true).map((x) => fmt(x))]);
+  rows.push(['겹침 프레임 · 안쪽 콘', ...neg('gapInner')]);
+  rows.push(['겹침 프레임 · 바깥 콘', ...neg('gapOuter')]);
   const same = frames.filter((f) => f.recMode === f.base.mode).length;
   rows.push(['경로가 다른 프레임', '', frames.filter(differs).length]);
   rows.push(['기록 모드 = base', `${Math.round(100 * same / Math.max(1, frames.length))}%`, '']);
@@ -243,13 +243,11 @@ function draw() {
   }
   if (view === 'world') line(ctx, frames.map((q) => q.pose), P, '#3a4058', 1.5);
   if (layer.lane) { line(ctx, f.left, P, css('--left'), 2, [], 0.8); line(ctx, f.right, P, css('--right'), 2, [], 0.8); }
-  const age = Number(inputs.get('plan.clearance_age_sec')?.value) || 0.5;
   if (layer.cones) f.cones.forEach((q, i) => {
-    const [a, b] = P(q), half = 0.065 * s, old = f.ages[i] >= age;
+    const [a, b] = P(q), half = 0.065 * s;
     ctx.save(); ctx.lineWidth = 1.5;
-    ctx.strokeStyle = old ? css('--old') : css('--fresh'); ctx.fillStyle = old ? 'transparent' : css('--fresh') + '99';
+    ctx.strokeStyle = css('--fresh'); ctx.fillStyle = css('--fresh') + '99';
     ctx.beginPath(); ctx.rect(a - half, b - half, 2 * half, 2 * half); ctx.fill(); ctx.stroke();
-    if (view === 'car') { ctx.fillStyle = css('--dim'); ctx.font = '10px sans-serif'; ctx.fillText(f.ages[i].toFixed(2), a + half + 2, b + 3); }
     ctx.restore();
   });
   if (layer.recorded) line(ctx, f.recorded, P, css('--rec'), 2, [6, 4], 0.9);
@@ -257,7 +255,7 @@ function draw() {
   if (layer.c) line(ctx, f.c.path, P, css('--c'), 2.2, [], 1);
   if (layer.body) body(ctx, P, f.pose, '#e3e7f2');
   const v = (k) => f[k];
-  const variant = (k, color) => `<div class="row"><span style="color:${css(color)}">${k === 'base' ? 'base' : 'C안'}</span><span><b>${v(k).mode}</b> · ${v(k).source}${v(k).decision ? ' · ' + v(k).decision : ''}${v(k).ok ? '' : ' · <span style="color:var(--bad)">롤아웃 실패</span>'}<br><span class="k">간격 보인</span> ${gap(v(k).gapFresh)} <span class="k">기억</span> ${gap(v(k).gapOld)}</span></div>`;
+  const variant = (k, color) => `<div class="row"><span style="color:${css(color)}">${k === 'base' ? 'base' : '방향'}</span><span><b>${v(k).mode}</b> · ${v(k).source}${v(k).decision ? ' · ' + v(k).decision : ''}${v(k).ok ? '' : ' · <span style="color:var(--bad)">롤아웃 실패</span>'}${v(k).side ? ` · 피하는 쪽 ${v(k).side > 0 ? '왼쪽' : '오른쪽'}` : ''}<br><span class="k">간격 안쪽</span> ${gap(v(k).gapInner)} <span class="k">바깥</span> ${gap(v(k).gapOuter)}</span></div>`;
   $('hud').innerHTML = `<div class="mono"><b>${(f.t - frames[0].t).toFixed(2)} s</b> <span class="k">#${index} · ${f.state} · ${fmt(f.speed, 2)} m/s</span></div>
     <div class="row"><span style="color:${css('--rec')}">기록</span><span>${f.recMode}${f.recDecision ? ' · ' + f.recDecision : ''}</span></div>
     ${variant('base', '--base')}${variant('c', '--c')}
@@ -277,7 +275,7 @@ function drawStrip() {
     if (f.base.mode === 'free') { ctx.fillStyle = css('--base') + '88'; ctx.fillRect(x, 2, bw, 7); }
     if (f.c.mode === 'free') { ctx.fillStyle = css('--c') + '88'; ctx.fillRect(x, 10, bw, 7); }
     if (differs(f)) { ctx.fillStyle = css('--c'); ctx.fillRect(x, 19, bw, 5); }
-    const neg = (v) => (v.gapFresh ?? 1) < 0 || (v.gapOld ?? 1) < 0;
+    const neg = (v) => (v.gapInner ?? 1) < 0 || (v.gapOuter ?? 1) < 0;
     if (neg(f.base)) { ctx.fillStyle = css('--bad'); ctx.fillRect(x, 26, bw, 3); }
     if (neg(f.c)) { ctx.fillStyle = css('--bad'); ctx.fillRect(x, 30, bw, 3); }
   });

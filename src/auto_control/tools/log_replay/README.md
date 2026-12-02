@@ -20,12 +20,9 @@ python3 src/auto_control/tools/log_replay/server.py --logs ~/Desktop/디자인�
 
 이 과정을 두 번 돌립니다.
 
-- **base**: 지금 차량과 같은 계획입니다. `plan.age_clearance`는 녹화 설정과 상관없이 끔으로 둡니다.
-- **C안**: `plan.age_clearance`를 켠 계획입니다. ③ 차선 밖 단계에서 콘마다 관측 나이로 권장 여유를 정합니다.
-  - 방금 본 콘은 `plan.free_soft_clearance`를 씁니다.
-  - `plan.clearance_age_sec` 넘게 안 보인 기억 콘은 `plan.free_soft_clearance_memory`를 씁니다.
-  - 그 사이 나이는 선형으로 섞습니다.
-  - 콘 나이는 cone_obs.csv에서 복원합니다. 기억 콘에서 0.1 m 안에 있는 관측 가운데 가장 최근 것을 씁니다.
+- **base**: 지금 차량과 같은 계획입니다. `plan.side_clearance`는 녹화 설정과 상관없이 끔으로 둡니다.
+- **방향 기준**: `plan.side_clearance`를 켠 계획입니다. ③ 차선 밖 단계에서 피하는 쪽(바깥) 콘은 `plan.free_soft_clearance_outer`로 붙고,
+  경로와 차선 중앙 사이(지나치는 장애물) 콘은 `plan.free_soft_clearance_inner`로 넓게 둡니다.
 
 ## 지표
 
@@ -33,9 +30,9 @@ python3 src/auto_control/tools/log_replay/server.py --logs ~/Desktop/디자인�
 
 - 경로는 제어기처럼 앞쪽 거리 순으로 정렬하고, 앞차축 앞 1.5 m만 봅니다.
 - 음수이면 겹친다는 뜻입니다.
-- 콘은 둘로 나눠 잽니다.
-  - 보인 콘: 나이가 기준 시간보다 짧은 콘
-  - 기억 콘: 기준 시간 이상 안 보인 콘
+- 콘은 경로마다 둘로 나눠 잽니다.
+  - 안쪽 콘: 그 경로와 차선 중앙 사이 (지나치는 장애물)
+  - 바깥 콘: 그 밖 (피하는 쪽)
 
 ## 명령줄로만 돌리기
 
@@ -45,6 +42,6 @@ replay_planner --params <녹화 폴더>
 ```
 
 - 첫 번째 형식은 프레임마다 JSON 한 줄을 냅니다.
-  - `key=value`는 base와 C안 둘 다에 적용됩니다.
-  - `c.key=value`는 C안에만 적용됩니다.
+  - `key=value`는 base와 방향 기준 둘 다에 적용됩니다.
+  - `c.key=value`는 방향 기준 계획에만 적용됩니다.
 - 두 번째 형식은 녹화 당시 값으로 채운 파라미터 목록을 냅니다.

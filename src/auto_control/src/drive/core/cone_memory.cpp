@@ -123,10 +123,4 @@ std::vector<Vec2> ConeMemory::confirmed_world() const {
   return out;
 }
 
-std::vector<double> ConeMemory::confirmed_ages(double now) const {
-  std::vector<double> out;
-  for (const auto & tr : tracks_) if (confirmed(tr)) out.push_back(std::max(0.0, now - tr.last_seen));
-  return out;
-}
-
 }  // namespace auto_control::drive

@@ -124,26 +124,20 @@ TEST(forward_arc_extension_keeps_turning) {   // 반지름 1 m로 꺾이다 잘�
   CHECK(tight.back().y > e.back().y + 0.02);
 }
 
-// C안: ③ 차선 밖 단계만 콘별 권장 여유. 오래 안 보인(기억) 콘 쪽에서 더 떨어지고, 방금 본 콘 쪽으로 붙는다
+// ③ 차선 밖 콘별 권장 여유: 한쪽 콘의 여유를 키우면 그 콘에서 비킨다. ①② 차선 안은 콘별 여유를 쓰지 않는다
 TEST(free_tier_per_cone_soft_clearance) {
   PlannerParams P;
-  CHECK(!PlannerParams{}.age_clearance);   // 시험 단계: 기본 끔
   P.free_soft_clearance = 0.05;
-  P.free_soft_clearance_memory = 0.12;
-  P.clearance_age_sec = 0.5;
-  CHECK(std::abs(free_soft_for_age(P, 0.0) - 0.05) < 1e-12);
-  CHECK(std::abs(free_soft_for_age(P, 0.25) - 0.085) < 1e-12);
-  CHECK(std::abs(free_soft_for_age(P, 9.0) - 0.12) < 1e-12);
   const std::vector<Vec2> gate{{1.5, 0.27}, {1.5, -0.27}};
-  const std::vector<double> same{0.05, 0.05}, left_old{0.12, 0.05};
+  const std::vector<double> same{0.05, 0.05}, left_wide{0.12, 0.03};
   const auto base = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, false, false, {});
   const auto eq = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, false, false, {}, nullptr, &same);
-  const auto aged = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, false, false, {}, nullptr, &left_old);
-  CHECK(base && eq && aged);
-  CHECK(base->l == eq->l);                      // 모두 같은 여유면 예전과 같다
-  CHECK(aged->l[10] < base->l[10] - 0.01);      // s=1.5 (ds 0.15): 오래된 왼쪽 콘에서 오른쪽으로 비킴
+  const auto wide = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, false, false, {}, nullptr, &left_wide);
+  CHECK(base && eq && wide);
+  CHECK(base->l == eq->l);
+  CHECK(wide->l[10] < base->l[10] - 0.01);   // s=1.5 (ds 0.15)
   const auto lane = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, true, false, {});
-  const auto lane_aged = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, true, false, {}, nullptr, &left_old);
-  CHECK(lane.has_value() == lane_aged.has_value());
-  if (lane && lane_aged) CHECK(lane->l == lane_aged->l);   // ①② 차선 안은 그대로
+  const auto lane_wide = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, true, false, {}, nullptr, &left_wide);
+  CHECK(lane.has_value() == lane_wide.has_value());
+  if (lane && lane_wide) CHECK(lane->l == lane_wide->l);
 }

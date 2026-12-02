@@ -2,7 +2,7 @@
 """주행 녹화 재계획 비교 (지금 auto_control 코드). Usage: python3 server.py --logs <녹화 폴더들> [--port 8766] [--open]
 
 replay_planner.cpp를 이 저장소의 auto_control 소스로 빌드한다. 소스가 바뀌면 다음 재계산 때 다시 빌드하므로
-도구가 차량 코드와 어긋나지 않는다. 프레임마다 base(지금 차량)와 c(C안: ③ 콘별 나이 여유) 경로를 함께 돌려 보여 준다.
+도구가 차량 코드와 어긋나지 않는다. 프레임마다 base(지금 차량)와 c(방향 기준: ③ 피하는 쪽 콘에 붙고 안쪽 콘은 넓게) 경로를 함께 돌려 보여 준다.
 """
 
 import argparse

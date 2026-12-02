@@ -78,9 +78,9 @@
     plan.relaxed_soft_clearance: 0.05   # ② 차선 안·여유 축소 권장 여유 (m)
     plan.free_hard_clearance: 0.02      # ③ 차선 밖 최소 여유 (m)
     plan.free_soft_clearance: 0.05      # ③ 차선 밖 권장 여유 (m). 바깥 콘에 붙어 돌도록 0.08→0.05
-    plan.age_clearance: 0                 # ③ 콘별 나이 여유 (시험, 0=끔 1=켬). 기본 끔
-    plan.free_soft_clearance_memory: 0.12   # ③ 켰을 때: 오래 안 보인 기억 콘 권장 여유 (m)
-    plan.clearance_age_sec: 0.5          # ③ 이 시간(s) 안 보이면 기억 콘 여유를 다 씀
+    plan.side_clearance: 0               # ③ 방향 기준 여유 (시험, 0=끔 1=켬). 기본 끔
+    plan.free_soft_clearance_outer: 0.05  # ③ 켰을 때: 피하는 쪽(바깥) 콘 권장 여유 (m)
+    plan.free_soft_clearance_inner: 0.09  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
     plan.vehicle_length_m: 0.50         # 계획에 쓰는 차체 길이, 실측해서 맞출 것 (m)
     plan.vehicle_width_m: 0.30          # 계획에 쓰는 차체 폭, 실측해서 맞출 것 (m)
     plan.vehicle_rear_overhang_m: 0.12  # 뒤 차축 → 뒤 범퍼 (m)

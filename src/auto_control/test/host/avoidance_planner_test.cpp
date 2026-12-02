@@ -125,3 +125,27 @@ TEST(cones_beyond_reference_end_do_not_block_the_lane) {   // 짧게 잘린 중�
   AvoidancePlanner old{off, ControlParams{}};
   CHECK(old.plan(lane, {{0.75, 0.0}}, {0, 0, 0}, 1.0, 0.0).mode != PlanMode::Center);
 }
+
+TEST(free_side_clearance_hugs_the_cone_on_the_avoiding_side) {   // ③ 방향 기준 여유: 피하는 쪽(바깥) 콘에 붙고 안쪽 장애물에서 멀어진다
+  PlannerParams p;
+  p.free_soft_clearance = 0.05;
+  // 차선과 왼쪽 바깥을 막는 벽 + 오른쪽 바깥 콘: 오른쪽 틈(0.52 m)으로만 지나갈 수 있다
+  std::vector<Vec2> cones{{1.5, -0.85}};
+  for (double l = -0.20; l <= 1.01; l += 0.15) cones.push_back({1.5, l});
+  auto lateral_at = [](const PlanResult & r, double x) {
+    for (std::size_t i = 1; i < r.path_local.size(); ++i)
+      if (r.path_local[i].x >= x) return r.path_local[i].y;
+    return 0.0;
+  };
+  AvoidancePlanner off(p, ControlParams{});
+  const auto a = off.plan(straight_lane(), cones, {0, 0, 0}, 1.0, 0.0);
+  p.side_clearance = true;
+  AvoidancePlanner on(p, ControlParams{});
+  const auto b = on.plan(straight_lane(), cones, {0, 0, 0}, 1.0, 0.0);
+  CHECK(a.mode == PlanMode::Free && b.mode == PlanMode::Free);
+  CHECK(on.free_side() == -1);
+  CHECK(lateral_at(b, 1.5) < lateral_at(a, 1.5) - 0.01);   // 바깥(오른쪽) 콘 쪽으로
+  CHECK(lateral_at(b, 1.5) > -0.85 + 0.065 + 0.15);        // 그래도 바깥 콘과 겹치지 않음
+  const auto c = on.plan(straight_lane(), {}, {0, 0, 0}, 1.0, 0.0);   // 콘이 없어 ③을 벗어나면 방향 기억을 푼다
+  CHECK(c.mode == PlanMode::Center && on.free_side() == 0);
+}
