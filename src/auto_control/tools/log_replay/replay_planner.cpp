@@ -241,24 +241,41 @@ double lat_at(std::vector<Vec2> pts, double x) {
   return pts.back().y;
 }
 
-// 콘을 이 경로 기준으로 나눈다: 경로와 차선 중앙 사이 = 안쪽(지나치는 장애물), 나머지 = 바깥(피하는 쪽)
+// 콘을 이 경로 기준으로 나눈다.
+//   side ≠ 0 (③ 피하는 방향을 알 때): 경로의 그쪽 편 = 바깥(피하는 쪽 줄), 반대편 = 안쪽(지나치는 줄).
+//     유도 경로처럼 양쪽이 콘 줄인 통로에서는 차선 중앙선이 멀리 있어 아래 규칙이 맞지 않는다
+//   side = 0: 경로와 차선 중앙 사이 = 안쪽, 나머지 = 바깥
 void split_cones(const std::vector<Vec2> & path_world, const std::vector<Vec2> & center_local, const std::vector<Vec2> & cones,
-                 const Pose2 & pose, std::vector<Vec2> & inner, std::vector<Vec2> & outer) {
+                 const Pose2 & pose, int side, std::vector<Vec2> & inner, std::vector<Vec2> & outer) {
   std::vector<Vec2> path;
   for (const auto & w : path_world) path.push_back(to_local(w, pose));
   for (const auto & c : cones) {
     const auto l = to_local(c, pose);
-    if (path.size() < 2 || center_local.size() < 2 || l.x < -0.6 || l.x > 1.8) continue;
+    if (path.size() < 2 || l.x < -0.6 || l.x > 1.8) continue;
+    if (side != 0) {   // 가장 가까운 경로 구간 기준 왼쪽(+)/오른쪽(-)
+      double best = INFINITY;
+      int left = 0;
+      for (std::size_t i = 0; i + 1 < path.size(); ++i) {
+        const double dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y, len2 = dx * dx + dy * dy;
+        if (len2 < 1e-12) continue;
+        const double t = std::clamp(((l.x - path[i].x) * dx + (l.y - path[i].y) * dy) / len2, 0.0, 1.0);
+        const double d = std::hypot(l.x - path[i].x - t * dx, l.y - path[i].y - t * dy);
+        if (d < best) { best = d; left = dx * (l.y - path[i].y) - dy * (l.x - path[i].x) > 0 ? 1 : -1; }
+      }
+      (left == side ? outer : inner).push_back(c);
+      continue;
+    }
+    if (center_local.size() < 2) continue;
     const double yp = lat_at(path, l.x), yc = lat_at(center_local, l.x);
     ((l.y - yp) * (yc - yp) > 0 ? inner : outer).push_back(c);
   }
 }
 
 void put_variant(std::ostream & o, const Variant & v, const std::vector<Vec2> & center_local, const std::vector<Vec2> & cones,
-                 const Pose2 & pose) {
+                 const Pose2 & pose, int side) {
   const auto path = world_path(v);
   std::vector<Vec2> inner, outer;
-  split_cones(path, center_local, cones, pose, inner, outer);
+  split_cones(path, center_local, cones, pose, side, inner, outer);
   o << "{\"mode\":\"" << plan_mode_name(v.plan.mode) << "\",\"ok\":" << (v.plan.rollout_ok ? 1 : 0)
     << ",\"active\":" << (v.plan.obstacle_active ? 1 : 0) << ",\"source\":\"" << v.source << "\",\"decision\":\""
     << esc(v.decision) << "\",\"side\":" << v.planner->free_side() << ",\"gapInner\":";
@@ -387,9 +404,9 @@ int main(int argc, char ** argv) {
     o << ",\"recorded\":";
     put_pts(o, recorded);
     o << ",\"base\":";
-    put_variant(o, base, center_local, cones, pose);
+    put_variant(o, base, center_local, cones, pose, cv.planner->free_side());   // 두 계획 모두 방향 기준의 피하는 방향으로 나눈다
     o << ",\"c\":";
-    put_variant(o, cv, center_local, cones, pose);
+    put_variant(o, cv, center_local, cones, pose, cv.planner->free_side());
     o << "}\n";
     std::fputs(o.str().c_str(), stdout);
   }

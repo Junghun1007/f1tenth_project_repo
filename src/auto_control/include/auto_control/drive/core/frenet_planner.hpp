@@ -19,7 +19,7 @@ struct PlannerParams {
   // ③ 차선 밖 방향 기준 여유 (시험, 기본 끔). 차선을 벗어나는 쪽(피하는 방향)의 콘은 방금 관측된 확실한 기준이라
   // free_soft_clearance_outer로 붙고, 경로와 차선 중앙 사이(지나치는 장애물, 곧 시야 밖으로 빠짐)의 콘은 free_soft_clearance_inner
   bool side_clearance{false};
-  double free_soft_clearance_outer{0.05}, free_soft_clearance_inner{0.09};
+  double free_soft_clearance_outer{0.07}, free_soft_clearance_inner{0.09};
   double w_obstacle{4000}, w_lane{400}, w_lane_linear{40}, lane_quad_cap{0.06}, w_lane_linear_free{4};
   double lane_tolerance{0.03}, lane_return_distance{0.8};
   double free_max_excess{1.0};

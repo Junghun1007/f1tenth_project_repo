@@ -169,7 +169,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.free_hard_clearance", "③ 차선 밖 최소 여유", "m", 0, 0.2, 0.02);
   o("회피 계획", "plan.free_soft_clearance", "③ 차선 밖 권장 여유 (바깥 콘에 붙어 돌도록 0.08→0.05)", "m", 0, 0.3, 0.05);
   o("회피 계획", "plan.side_clearance", "③ 방향 기준 여유 (시험, 0=끔 1=켬): 피하는 쪽 콘에 붙고, 지나치는 안쪽 콘과는 넓게", "", 0, 1, 0.0);
-  o("회피 계획", "plan.free_soft_clearance_outer", "③ 방향 기준 켰을 때: 피하는 쪽(바깥) 콘 권장 여유", "m", 0, 0.3, 0.05);
+  o("회피 계획", "plan.free_soft_clearance_outer", "③ 방향 기준 켰을 때: 피하는 쪽(바깥) 콘 권장 여유", "m", 0, 0.3, 0.07);
   o("회피 계획", "plan.free_soft_clearance_inner", "③ 방향 기준 켰을 때: 지나치는 안쪽 콘 권장 여유", "m", 0, 0.3, 0.09);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
