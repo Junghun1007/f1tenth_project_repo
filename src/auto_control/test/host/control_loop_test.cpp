@@ -602,3 +602,34 @@ TEST(detector_switch_accepts_only_new_generation_after_standstill) {
   r.step(.4);
   CHECK(!r.loop->activate_detector(2, true));
 }
+
+TEST(short_lane_keeps_previous_path_briefly) {   // 잘린 차선으로 경로가 0.3 m보다 짧아져도 곧바로 목표 0(비상 제동)으로 가지 않는다
+  Rig r(DriveMode::Drive);
+  r.step();
+  r.loop->request_start(r.t);
+  r.step();
+  r.loop->on_handover_mode("AUTO", r.t);
+  for (int k = 0; k < 40; ++k) r.step(0.8);
+  auto clipped = [&](double t) {
+    LaneObservation l;
+    for (double x = 0.25; x <= 0.45 + 1e-9; x += 0.02) { l.path.push_back({x, 0.0}); l.left.push_back({x, 0.33}); l.right.push_back({x, -0.33}); }
+    l.capture_time = t;
+    l.valid = true;
+    return l;
+  };
+  auto feed = [&]() {
+    r.t += 0.025;
+    r.loop->on_speed(0.8, r.t);
+    r.loop->on_yaw_rate(0.0, r.t);
+    r.loop->on_heartbeat("web", r.t);
+    return r.loop->on_lane(clipped(r.t - 0.03), r.t);
+  };
+  StepOutput out;
+  for (int k = 0; k < 12; ++k) {   // 0.3 s: 직전 경로로 계속
+    out = feed();
+    CHECK(out.duty > 0.0 && out.brake_current == 0.0);
+  }
+  for (int k = 0; k < 20; ++k) out = feed();   // 0.5 s를 넘기면 더 붙들지 않는다
+  CHECK(out.duty == 0.0);
+  CHECK(r.loop->state() == DriveState::Driving);
+}

@@ -38,6 +38,8 @@ private:
 
   std::array<std::deque<Edge>, 2> edges_;
   FrenetFrame original_road_;
+  FrenetFrame memory_road_;  // World centre of the original lane, kept while it is out of view.
+  double memory_time_{-1e9};
   double road_time_{-1e9};
   double last_capture_{-1e9};
   int departure_{0};

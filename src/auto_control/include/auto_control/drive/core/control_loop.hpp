@@ -193,6 +193,7 @@ private:
   bool new_det_{false}, new_det_complete_{true};
   AvoidancePlanner planner_;
   BoundaryReturn boundary_return_;
+  double plan_hold_since_{-1};   // 직전 경로를 붙들고 있기 시작한 시각 (-1 = 아님)
   Odometry odom_;
   LongitudinalController lon_;
   SteeringFilter steer_;

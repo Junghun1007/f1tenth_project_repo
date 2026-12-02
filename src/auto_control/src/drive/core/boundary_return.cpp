@@ -11,6 +11,10 @@ using Line = std::vector<Vec2>;
 constexpr double kEdgeMemorySec = 1.1;
 constexpr std::size_t kEdgeSamples = 32;
 constexpr std::size_t kEdgeSnapshots = 5;
+// The road centre is remembered longer than the edges: with the lane out of view, it is the only
+// reference for the direction of the original lane.
+constexpr double kRoadMemorySec = 3.0;
+constexpr double kSideGate = 0.13;
 
 bool finite(const Vec2 & p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
@@ -28,6 +32,7 @@ struct Fragment {
   int raw_side;
   int side{0};
   double confidence{0};
+  bool from_memory{false};
 };
 
 void collect(std::vector<Fragment> & fragments, const Line & points, const Pose2 & pose, int label) {
@@ -113,6 +118,36 @@ Line offset_center(const Fragment & edge, double half_width) {
   return center;
 }
 
+// The side of the remembered road that a fragment lies on: +1 at the left edge, -1 at the right edge.
+// Only a line running along the road counts; a crossing mark at the edge offset does not.
+int memory_side(const FrenetFrame & fragment, const FrenetFrame & road, double half_width) {
+  if (road.arc.size() < 2 || fragment.center.size() < 3) return 0;
+  std::vector<Vec2> sl;
+  for (const auto & point : fragment.center) {
+    const auto q = project_sl(point, road);
+    if (q.x >= road.arc.front() - 0.3 && q.x <= road.arc.back() + 1.5) sl.push_back(q);
+  }
+  if (sl.size() < 3) return 0;
+  const double along = sl.back().x - sl.front().x;
+  const double across = sl.back().y - sl.front().y;
+  if (along < 0.10 || std::abs(across) > 0.35 * along) return 0;
+  double l = 0;
+  for (const auto & q : sl) l += q.y;
+  l /= sl.size();
+  if (std::abs(l - half_width) < kSideGate) return 1;
+  if (std::abs(l + half_width) < kSideGate) return -1;
+  return 0;
+}
+
+// Extend a local centre line in its own direction until it reaches `ahead` past the front axle.
+Line extend_ahead(const Line & center, double ahead, double max_curvature) {
+  if (center.size() < 3) return center;
+  const auto road = frenet_frame(center);
+  const double remaining = road.arc.back() - project_sl({0, 0}, road).x;
+  if (remaining >= ahead) return center;
+  return extend_forward_arc(center, ahead - std::max(0.0, remaining), 0.25, max_curvature);
+}
+
 double speed_cap(double distance_m, double speed, const ControlParams & c, double deceleration) {
   const double usable = std::max(0.0, distance_m - 0.22 - std::abs(speed) * c.latency);
   return std::min(c.obstacle_speed, std::sqrt(2 * std::max(0.0, deceleration) * usable));
@@ -142,6 +177,29 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
   collect(observed, lane.right, pose, -1);
   const bool preserving = avoiding || departure_ != 0;
   const bool have_memory = !edges_[0].empty() || !edges_[1].empty() || departure_ != 0;
+  const bool memory_fresh = memory_road_.arc.size() >= 2 && now - memory_time_ <= kRoadMemorySec;
+  const double max_curvature = 0.5 * std::tan(p.max_steer_rad) / std::max(0.05, p.wheelbase);
+  const double ahead = p.s_max + 0.2;
+  // No usable edge in view: return along the remembered road, continued in its own direction.
+  // Only away from the lane (or with nothing in view): otherwise unassigned lines keep the detector's labels.
+  const auto remember = [&]() {
+    if (!preserving || !memory_fresh || (departure_ == 0 && !observed.empty())) return false;
+    const auto here = project_sl({pose.x, pose.y}, memory_road_);
+    if (here.x > memory_road_.arc.back() + 2.0 || std::abs(here.y) > p.lane_half + 0.8) return false;
+    LaneObservation fixed;
+    fixed.capture_time = now;
+    fixed.stop_line_m = lane.stop_line_m;
+    fixed.center = extend_ahead(local_line(memory_road_.center, pose), ahead, max_curvature);
+    fixed.path = fixed.center;
+    const auto road = frenet_frame(fixed.center);
+    fixed.valid = fixed.center.size() >= 4 && road.arc.back() - project_sl({0, 0}, road).x >= 0.45;
+    if (!fixed.valid) return false;
+    out.corrected = std::move(fixed);
+    out.uncertain = false;
+    out.returning = departure_ != 0;
+    out.decision = "remembered";
+    return true;
+  };
   for (auto & fragment : observed) {
     std::array<double, 2> scores{};
     for (std::size_t j = 0; j < edges_.size(); ++j) {
@@ -161,6 +219,15 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     if (std::abs(scores[0] - scores[1]) >= 0.045) {
       fragment.side = scores[0] > scores[1] ? 1 : -1;
       fragment.confidence = std::max(scores[0], scores[1]);
+    }
+    // The edge history is short. Away from the lane, its geometry against the remembered
+    // road still tells which edge a lone line is, whatever label the detector gave it.
+    if (!fragment.side && preserving && memory_fresh) {
+      fragment.side = memory_side(fragment.frame, memory_road_, p.lane_half);
+      if (fragment.side) {
+        fragment.confidence = 0.01;
+        fragment.from_memory = true;
+      }
     }
   }
 
@@ -207,11 +274,10 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
   const auto * right = selected[1];
   if (!left && !right) {
     inside_frames_ = 0;
+    for (const auto & fragment : observed) out.unassigned.push_back(local_line(fragment.frame.center, pose));
+    if (remember()) return out;
     out.uncertain = have_memory && preserving;
-    if (out.uncertain) {
-      out.decision = "uncertain";
-      for (const auto & fragment : observed) out.unassigned.push_back(local_line(fragment.frame.center, pose));
-    }
+    if (out.uncertain) out.decision = "uncertain";
     return out;
   }
 
@@ -228,6 +294,10 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
   const Fragment & reference = !right || (left && left->frame.arc.back() >= right->frame.arc.back()) ? *left : *right;
   auto center_world = offset_center(reference, p.lane_half);
   const auto road = frenet_frame(extend_backward(center_world, 0.55));
+  if (!reference.from_memory && reference.frame.arc.back() >= 0.25) {
+    memory_road_ = road;
+    memory_time_ = now;
+  }
   const double offset = outer_offset(pose, road, p.wheelbase);
   if (paired_left && std::abs(offset) < clearance - 0.035) {
     if (!departure_ || ++inside_frames_ >= 3) {
@@ -254,6 +324,9 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     if (right) fixed.right = local_line(right->frame.center, pose);
     fixed.center = rebuild || lane.center.empty() ? local_line(center_world, pose) : lane.center;
     fixed.path = rebuild ? fixed.center : lane.path;
+    // A clipped edge leaves a short centre line. Continue it rather than planning a path too short to follow.
+    fixed.center = extend_ahead(fixed.center, ahead, max_curvature);
+    fixed.path = extend_ahead(fixed.path, ahead, max_curvature);
     fixed.valid = fixed.path.size() >= 4 && (!rebuild || reference.frame.arc.back() >= 0.14);
     out.uncertain = !fixed.valid;
     out.corrected = std::move(fixed);
@@ -261,6 +334,7 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
       if (&fragment != left && &fragment != right) out.unassigned.push_back(local_line(fragment.frame.center, pose));
     }
   }
+  if (out.uncertain && remember()) return out;
   if (out.uncertain) out.decision = "uncertain";
   else if (departure_ && !departure_visible) {
     out.decision = "opposite-only";

@@ -10,6 +10,7 @@ namespace auto_control::drive {
 
 namespace {
 constexpr double kLanePoseToleranceSec = 0.02;
+constexpr double kPlanHoldSec = 0.5;   // 따라갈 수 없는 새 경로 대신 직전 경로를 쓰는 최대 시간
 constexpr double kOdomExtrapolateMaxSec = 0.1;   // IMU가 이보다 오래 끊기면 더 외삽하지 않음
 constexpr double kRad2Deg = 180.0 / 3.14159265358979323846;
 }
@@ -303,6 +304,7 @@ void ControlLoop::clear_lane_path() {
   lane_departure_ = {};
   planner_.reset();
   plan_ = {};
+  plan_hold_since_ = -1;
   control_path_.clear();
   last_lane_t_ = -1e9;
 }
@@ -490,9 +492,16 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     }
 
     // Keep a same-frame baseline with its own path history, including if recovery is rejected.
-    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), pin, commit ? &blind : nullptr);
-    plan_pose_ = pose_lane;
-    double plan_time = lane_.capture_time;
+    // With the edges reassigned (or the lane out of view), the baseline plans on that lane, not on the
+    // detector's labels: a lone edge labelled from the wrong side would put the centre outside the road.
+    const bool use_corrected = boundary_pose && boundary.corrected && boundary.corrected->valid;
+    const PlanResult previous_plan = plan_;
+    const Pose2 previous_pose = plan_pose_;
+    plan_ = planner_.plan(use_corrected ? *boundary.corrected : lane_, cones, use_corrected ? *boundary_pose : pose_lane,
+                          speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+    plan_pose_ = use_corrected ? *boundary_pose : pose_lane;
+    double plan_time = use_corrected ? lane.capture_time : lane_.capture_time;
+    if (use_corrected) last_lane_t_ = now;
     double compute_ms = plan_.compute_ms;
     if (corrected_plan) {
       compute_ms += corrected_plan->compute_ms;
@@ -500,6 +509,29 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       plan_pose_ = *boundary_pose;
       plan_time = lane.capture_time;
       last_lane_t_ = now;
+    }
+    {   // 새 경로가 너무 짧아 따라갈 수 없으면(코너에서 잘린 차선 등) 직전 경로가 아직 앞에 남아 있는 동안 잠깐 그대로 쓴다.
+        // 경로가 없으면 목표 속도 0 → 달리던 속도에서 비상 제동이 걸린다
+      const Pose2 at = odom_pose_now(now);
+      const auto followable = [&](const PlanResult & candidate, const Pose2 & from) {
+        std::vector<Point> pts;
+        pts.reserve(candidate.path_local.size());
+        for (const auto & q : candidate.path_local) {
+          const auto p = to_local(to_world(q, from), at);
+          pts.push_back({p.x, p.y});
+        }
+        return pts.size() >= 4 &&
+          build_ordered_path(pts, 4, rc_.path_min_span_m, -0.5, 3.5, rc_.path_max_gap_m, rc_.geometry_window_m).has_value();
+      };
+      if (followable(plan_, plan_pose_)) {
+        plan_hold_since_ = -1;
+      } else if (!previous_plan.path_local.empty() && followable(previous_plan, previous_pose) &&
+                 (plan_hold_since_ < 0 || now - plan_hold_since_ <= kPlanHoldSec)) {
+        if (plan_hold_since_ < 0) plan_hold_since_ = now;
+        plan_ = previous_plan;
+        plan_pose_ = previous_pose;
+        stats_.record("plan_hold", now_sec(), now_sec());
+      }
     }
     {   // 회피 경로 탐색(Frenet DP·롤아웃)만의 시간. 콘이 없으면 중앙선 추종이라 거의 0
       const double t_plan = now_sec();

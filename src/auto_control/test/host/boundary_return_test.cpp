@@ -58,14 +58,72 @@ TEST(boundary_identity_is_established_before_the_return) {
     CHECK(!tracker.plan(return_lane, {near_cone}, outside, .5, 0, p, c, .5));
     CHECK(std::string_view(return_lane.decision) == "blocked");
 
+    // Nothing in view: return along the remembered road instead of losing the path.
     const auto missing = observation(1.3, outside, false, false);
     auto hidden = tracker.observe(missing, outside, {}, true, p);
-    CHECK(hidden.uncertain && hidden.side == side);
-    CHECK(!tracker.plan(hidden, {}, outside, .5, 0, p, c, .5));
+    CHECK(!hidden.uncertain && hidden.side == side && hidden.returning);
+    CHECK(std::string_view(hidden.decision) == "remembered");
+    CHECK(hidden.corrected && hidden.corrected->valid);
+    CHECK_NEAR(hidden.corrected->center[hidden.corrected->center.size() / 2].y, -side * 0.24, 0.03);
+    CHECK(hidden.corrected->center.back().x >= p.s_max);
+    const auto hidden_path = tracker.plan(hidden, {}, outside, .5, 0, p, c, .5);
+    CHECK(hidden_path && hidden_path->rollout_ok);
+    CHECK(hidden_path->path_local.back().y * side < 0);   // back toward the original lane
 
     const auto later_other = observation(1.55, outside, side < 0, side > 0, true);
     auto known = tracker.observe(later_other, outside, {}, true, p);
     CHECK(known.side == side && !known.returning);
     CHECK(std::string_view(known.decision) == "opposite-only");
   }
+}
+
+// Away from the lane, a lone edge keeps its side even when the detector labels it from the car's view.
+TEST(lone_departure_edge_keeps_its_side_and_is_extended) {
+  for (const int side : {1, -1}) {
+    const Pose2 centered{}, outside{0.12, side * 0.24, 0.0};
+    const PlannerParams p;
+    BoundaryReturn tracker;
+    tracker.observe(observation(1.0, centered, true, true), centered, {}, false, p);
+    tracker.observe(observation(1.08, centered, true, true), centered, {}, true, p);
+    // Outside the departure edge, the detector sees only that edge and labels it as the other side.
+    auto lane = observation(1.16, outside, side > 0, side < 0, true);
+    for (auto * line : {&lane.left, &lane.right}) {
+      std::vector<Vec2> clipped;
+      for (const auto & point : *line) if (point.x <= 0.5) clipped.push_back(point);
+      *line = clipped;
+    }
+    auto result = tracker.observe(lane, outside, {}, true, p);
+    CHECK(result.side == side && result.returning && result.corrected && result.corrected->valid);
+    CHECK((side > 0 ? result.corrected->left : result.corrected->right).size() >= 3);
+    CHECK((side > 0 ? result.corrected->right : result.corrected->left).empty());
+    // The centre lies on the road side of the edge, and a clipped edge is continued ahead.
+    CHECK(result.corrected->center.front().y * side < 0);
+    CHECK(result.corrected->center.back().x >= p.s_max);
+  }
+}
+
+TEST(crossing_mark_is_not_taken_for_an_edge) {
+  const Pose2 centered{}, outside{0.12, 0.24, 0.0};
+  const PlannerParams p;
+  BoundaryReturn tracker;
+  tracker.observe(observation(1.0, centered, true, true), centered, {}, false, p);
+  tracker.observe(observation(1.08, centered, true, true), centered, {}, true, p);
+  tracker.observe(observation(1.16, outside, true, false, true), outside, {}, true, p);
+  // Edge history has expired; only the remembered road is left to identify a line.
+  auto lane_at = [&](bool across) {
+    LaneObservation lane;
+    lane.capture_time = 2.3;
+    lane.valid = true;
+    for (int i = 0; i < 8; ++i) {
+      // A short mark across the road centred on the right edge offset, or a line along that edge.
+      lane.left.push_back(across ? Vec2{1.2, -0.22 - 0.24 - 0.03 * i} : Vec2{0.8 + 0.05 * i, -0.325 - 0.24});
+    }
+    for (int i = 1; i <= 40; ++i) lane.path.push_back({0.05 * i, -0.5});
+    return lane;
+  };
+  BoundaryReturn along = tracker;
+  const auto edge = along.observe(lane_at(false), outside, {}, true, p);
+  CHECK(edge.corrected && edge.corrected->right.size() >= 3 && edge.corrected->left.empty());
+  const auto mark = tracker.observe(lane_at(true), outside, {}, true, p);
+  CHECK(!mark.corrected || mark.corrected->right.empty());
 }
