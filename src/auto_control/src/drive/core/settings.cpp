@@ -167,7 +167,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.relaxed_hard_clearance", "② 차선 안·여유 축소 최소 여유 (차선 밖으로 나가기 전 마지막 단계)", "m", 0, 0.2, 0.005);
   o("회피 계획", "plan.relaxed_soft_clearance", "② 차선 안·여유 축소 권장 여유", "m", 0, 0.3, 0.05);
   o("회피 계획", "plan.free_hard_clearance", "③ 차선 밖 최소 여유", "m", 0, 0.2, 0.02);
-  o("회피 계획", "plan.free_soft_clearance", "③ 차선 밖 권장 여유 (수동 주행 녹화로 맞춤)", "m", 0, 0.3, 0.08);
+  o("회피 계획", "plan.free_soft_clearance", "③ 차선 밖 권장 여유 (바깥 콘에 붙어 돌도록 0.08→0.05)", "m", 0, 0.3, 0.05);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
   o("회피 계획", "plan.vehicle_rear_overhang_m", "뒤 차축 → 뒤 범퍼 (실측)", "m", 0, 0.3, 0.12);
@@ -179,7 +179,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.w_obstacle", "콘 가까이 벌점 가중치 (권장 여유 안쪽을 얼마나 피할지)", "", 10, 40000, 400);
   o("회피 계획", "plan.w_offset", "기준 경로(중앙선)에서 벗어남 벌점 가중치", "", 0.1, 500, 20);
   o("회피 계획", "plan.w_offset_free", "③ 차선 밖: 중앙선에서 벗어남 벌점 가중치 (낮추면 차선 밖에서 늦고 완만하게 복귀)", "", 0.1, 500, 20);
-  o("회피 계획", "plan.w_lane_linear_free", "③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐)", "", 0, 100, 4);
+  o("회피 계획", "plan.w_lane_linear_free", "③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐)", "", 0, 100, 2);
   o("회피 계획", "plan.w_slope", "경로 기울기(옆으로 꺾임) 벌점 가중치", "", 0, 50, 4);
   o("회피 계획", "plan.w_curvature", "경로 곡률(급한 꺾임) 벌점 가중치", "", 0, 2, 0.1);
   o("회피 계획", "plan.lane_return_distance", "차선 복귀 거리", "m", 0.1, 3, 1.2);

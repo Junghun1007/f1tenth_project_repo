@@ -77,7 +77,7 @@
     plan.relaxed_hard_clearance: 0.005   # ② 차선 안·여유 축소 최소 여유 (예전엔 코드에 0 고정 → 콘에 닿아도 통과) (m)
     plan.relaxed_soft_clearance: 0.05   # ② 차선 안·여유 축소 권장 여유 (m)
     plan.free_hard_clearance: 0.02      # ③ 차선 밖 최소 여유 (m)
-    plan.free_soft_clearance: 0.08      # ③ 차선 밖 권장 여유 (m)
+    plan.free_soft_clearance: 0.05      # ③ 차선 밖 권장 여유 (m). 바깥 콘에 붙어 돌도록 0.08→0.05
     plan.vehicle_length_m: 0.50         # 계획에 쓰는 차체 길이, 실측해서 맞출 것 (m)
     plan.vehicle_width_m: 0.30          # 계획에 쓰는 차체 폭, 실측해서 맞출 것 (m)
     plan.vehicle_rear_overhang_m: 0.12  # 뒤 차축 → 뒤 범퍼 (m)
@@ -88,7 +88,7 @@
     plan.w_obstacle: 400                # 콘 가까이 벌점 가중치 (녹화로 맞춤, 예전 코드 고정 4000)
     plan.w_offset: 20                   # 중앙선에서 벗어남 벌점 가중치
     plan.w_offset_free: 20              # ③ 차선 밖: 중앙선에서 벗어남 벌점 (낮추면 늦고 완만하게 복귀)
-    plan.w_lane_linear_free: 4          # ③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐)
+    plan.w_lane_linear_free: 2          # ③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐). 4→2
     plan.w_slope: 4                   # 경로 기울기 벌점 가중치 (예전 1)
     plan.w_curvature: 0.1             # 경로 곡률 벌점 가중치 (예전 0.08)
     plan.lane_return_distance: 1.2      # 차선 복귀 거리 (m)
