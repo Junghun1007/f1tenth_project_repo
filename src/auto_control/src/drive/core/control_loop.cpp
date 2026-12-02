@@ -79,6 +79,7 @@ void ControlLoop::apply_settings(const Settings & s) {
   auto sp = rc_.steering;
   sp.steering_current_weight = s.steering_current_weight;
   sp.rate_limit_rad_s = s.steering_rate_rad_s;
+  sp.servo_center = s.servo_center;
   steer_.set_params(sp);
   sm_.set_link_loss_stop_sec(s.link_loss_stop_sec);
   auto lead = s.lead;

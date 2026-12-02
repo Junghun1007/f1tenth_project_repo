@@ -167,10 +167,10 @@ public:
     for (const auto & p : registry_.list()) start[p.name] = as_number(get_parameter(p.name));
     const auto applied = registry_.apply(start);
     if (!applied.first) throw std::invalid_argument("parameter file: " + applied.second);
-    // 서보 오프셋은 수동 주행과 같이 쓰는 값: 마지막으로 저장한 파일 값이 YAML보다 우선
-    if (std::ifstream f(servo_offset_path()); f) {
+    // 서보 센터는 수동 주행과 같이 쓰는 값: 마지막으로 저장한 파일 값이 YAML보다 우선
+    if (std::ifstream f(servo_center_path()); f) {
       double v = 0.0;
-      if (f >> v && std::isfinite(v)) registry_.apply({{"drive.servo_offset", v}});
+      if (f >> v && std::isfinite(v)) registry_.apply({{"drive.servo_center", v}});
     }
 
     const auto share = ament_index_cpp::get_package_share_directory("auto_control");
@@ -190,7 +190,7 @@ public:
     rc_.speed_scale_correction = declare_parameter<double>("vehicle.speed_scale_correction", 1.0);
     rc_.steering.max_steer_rad = declare_parameter<double>("vehicle.maximum_steering_deg", 30.0) * M_PI / 180.0;
     rc_.steering.servo_left = declare_parameter<double>("vehicle.servo_left", 1.0);
-    rc_.steering.servo_center = declare_parameter<double>("vehicle.servo_center", 0.5);
+    rc_.steering.servo_center = registry_.get("drive.servo_center");
     rc_.steering.servo_right = declare_parameter<double>("vehicle.servo_right", 0.0);
     rc_.steering.inverted = declare_parameter<bool>("vehicle.steering_servo_inverted", true);
     camera_yaw_deg_ = declare_parameter<double>("camera.yaw_deg", 0.0);
@@ -290,9 +290,9 @@ public:
     duty_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.auto_duty", "auto_drive/auto/duty"), command_qos);
     brake_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.auto_brake_current", "auto_drive/auto/brake_current"), command_qos);
     servo_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.auto_servo_position", "auto_drive/auto/servo_position"), command_qos);
-    // 수동·자동 공통 서보 오프셋 → 액추에이터 노드(safety_node)가 최종 서보 출력에 더함
-    servo_offset_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.servo_offset", "/servo_offset"), state_qos);
-    publish_servo_offset(false);
+    // 수동·자동 공통 서보 센터 → 액추에이터 노드(safety_node, 수동 조향·중립)도 같은 값을 씀
+    servo_center_pub_ = create_publisher<std_msgs::msg::Float32>(declare_parameter<std::string>("topics.servo_center", "/servo_center"), state_qos);
+    publish_servo_center(false);
     request_pub_ = create_publisher<std_msgs::msg::String>(declare_parameter<std::string>("topics.handover_request", "auto_drive/handover/request"),
                                                            rclcpp::QoS(rclcpp::KeepLast(5)).reliable());
     // ---- 차량 입력 ----
@@ -1027,7 +1027,7 @@ private:
     for (const auto & change : changes) if (registry_.has(change.first)) before[change.first] = registry_.get(change.first);
     const auto result = registry_.apply(changes);
     if (!result.first) return result;
-    for (const auto & change : changes) if (change.first == "drive.servo_offset") publish_servo_offset(true);
+    for (const auto & change : changes) if (change.first == "drive.servo_center") publish_servo_center(true);
     for (const auto & [name, old_value] : before) {
       const double now_value = registry_.get(name);
       if (now_value != old_value) log_param_change(get_fully_qualified_name(), name, number_text(old_value), number_text(now_value));
@@ -1044,18 +1044,18 @@ private:
     return result;
   }
 
-  static std::string servo_offset_path() { return home() + "/auto_control_data/servo_offset.txt"; }
+  static std::string servo_center_path() { return home() + "/auto_control_data/servo_center.txt"; }
 
-  void publish_servo_offset(bool save) {
+  void publish_servo_center(bool save) {
     std_msgs::msg::Float32 m;
-    m.data = float(registry_.get("drive.servo_offset"));
-    servo_offset_pub_->publish(m);
+    m.data = float(registry_.get("drive.servo_center"));
+    servo_center_pub_->publish(m);
     if (!save) return;
     std::error_code ec;
     std::filesystem::create_directories(home() + "/auto_control_data", ec);
-    std::ofstream f(servo_offset_path());
-    f << registry_.get("drive.servo_offset") << '\n';
-    if (!f) RCLCPP_WARN(get_logger(), "servo offset not saved to %s", servo_offset_path().c_str());
+    std::ofstream f(servo_center_path());
+    f << registry_.get("drive.servo_center") << '\n';
+    if (!f) RCLCPP_WARN(get_logger(), "servo center not saved to %s", servo_center_path().c_str());
   }
 
   void publish_tunnel_runtime_settings() {
@@ -1576,7 +1576,7 @@ private:
   std::mutex cone_log_m_;
   std::unique_ptr<std::ofstream> cone_log_;
   // ROS
-  rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr duty_pub_, brake_pub_, servo_pub_, servo_offset_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr duty_pub_, brake_pub_, servo_pub_, servo_center_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr request_pub_, refit_pub_, tcn_tuning_pub_;
   std::atomic<bool> refit_sent_{false};   // 제어 스레드(watchdog)가 쓰고 상태 스레드가 읽음
   double refit_t0_{0};
