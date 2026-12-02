@@ -20,7 +20,17 @@
         </div>
       </label>
       <label>이름 <input id="lgName" required></label>
-      <label>호스트 <input id="lgHost" placeholder="autopilot03 또는 100.64.1.7" required></label>
+      <label>연결 방식
+        <select id="lgRoute">
+          <option value="auto">자동 (같은 와이파이 먼저, 안 되면 Tailscale)</option>
+          <option value="lan">같은 와이파이만</option>
+          <option value="tailscale">Tailscale만</option>
+        </select>
+      </label>
+      <div class="row-inline">
+        <label class="grow">와이파이 주소 <input id="lgLanHost" placeholder="autopilot03-desktop.local"></label>
+        <label class="grow">Tailscale 주소 <input id="lgHost" placeholder="100.64.1.7"></label>
+      </div>
       <div class="row-inline">
         <label class="grow">사용자 <input id="lgUser" required></label>
         <label class="narrow">포트 <input id="lgPort" type="number" min="1" max="65535" required></label>

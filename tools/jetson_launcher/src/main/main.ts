@@ -8,6 +8,7 @@ import { runSmoke } from "./smoke";
 import { tailscaleStatusJson } from "./tailscale";
 import { probe } from "./probe";
 import { parseTailscale } from "../core/status";
+import { targets } from "../core/route";
 
 const SMOKE_DIR = process.env.JL_SMOKE_DIR;
 if (SMOKE_DIR) app.setPath("userData", join(SMOKE_DIR, "userData"));
@@ -45,10 +46,15 @@ ipcMain.on("hostkey-answer", (_e, id: number, ok: boolean) => {
 });
 
 function verifierFor(p: Profile) {
-  const key = `${p.host}:${p.port}`;
-  return async (fp: string) => {
+  return (host: string) => async (fp: string) => {
+    const key = `${host}:${p.port}`;
     const saved = knownHosts.get(key);
     if (saved === fp) return true;
+    // 같은 젯슨을 다른 경로(Tailscale ↔ 와이파이)로 처음 붙는 경우: 다른 주소에 저장된 지문과 같으면 그대로 믿는다
+    if (saved === undefined && targets(p).some((t) => t.host !== host && knownHosts.get(`${t.host}:${p.port}`) === fp)) {
+      knownHosts.set(key, fp);
+      return true;
+    }
     const id = ++hostKeySeq;
     const ok = await new Promise<boolean>((resolve) => {
       hostKeyWaiters.set(id, resolve);
@@ -84,9 +90,11 @@ ipcMain.handle("connect", (_e, id: string, passphrase?: string) => {
 });
 ipcMain.handle("disconnect", () => service.disconnect());
 ipcMain.on("app:quit", () => win?.close());
-ipcMain.handle("check", async (_e, host: string, port: number) => {
-  const [ts, reach] = await Promise.all([tailscaleStatusJson(), probe(host, port || 22)]);
-  return { tailscale: parseTailscale(ts, host), reach };
+ipcMain.handle("check", async (_e, host: string, port: number, lanHost?: string) => {
+  const [ts, reach, lanReach] = await Promise.all([
+    tailscaleStatusJson(), host ? probe(host, port || 22) : undefined, lanHost ? probe(lanHost, port || 22) : undefined,
+  ]);
+  return { tailscale: parseTailscale(ts, host), reach, lanReach };
 });
 ipcMain.handle("session:start", (_e, profileId: string, presetId: string, opts?: { useDefaults?: boolean }) => {
   const p = store.get(profileId);

@@ -12,7 +12,7 @@ const api: JlApi = {
   connect: (id, pass) => ipcRenderer.invoke("connect", id, pass),
   disconnect: () => ipcRenderer.invoke("disconnect"),
   quit: () => ipcRenderer.send("app:quit"),
-  check: (host, port) => ipcRenderer.invoke("check", host, port),
+  check: (host, port, lanHost) => ipcRenderer.invoke("check", host, port, lanHost),
   onWebUrl: (cb) => void ipcRenderer.on("web-url", (_e, u) => cb(u)),
   onStatus: (cb) => void ipcRenderer.on("status", (_e, s) => cb(s)),
   onSessionEnded: (cb) => void ipcRenderer.on("session-ended", (_e, s) => cb(s)),

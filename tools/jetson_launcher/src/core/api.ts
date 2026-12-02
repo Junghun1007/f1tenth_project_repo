@@ -20,7 +20,7 @@ export interface JlApi {
   /** 앱 종료 */
   quit(): void;
   /** 로그인 화면용: 로컬 Tailscale 상태 + 젯슨 SSH 포트 직접 확인 */
-  check(host: string, port: number): Promise<{ tailscale: TailscaleState; reach: Reach }>;
+  check(host: string, port: number, lanHost?: string): Promise<{ tailscale: TailscaleState; reach?: Reach; lanReach?: Reach }>;
   onWebUrl(cb: (url: string | null) => void): void;
   onStatus(cb: (s: StatusSnapshot) => void): void;
   onSessionEnded(cb: (e: SessionEnded) => void): void;

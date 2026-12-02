@@ -23,7 +23,7 @@ export async function runSmoke(win: BrowserWindow, dir: string, web: () => WebCo
   await js(`(() => {
     const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input')); };
     const c = ${JSON.stringify(target())};
-    set('lgName', c.name); set('lgHost', c.host); set('lgPort', c.port); set('lgUser', c.user);
+    set('lgName', c.name); set('lgRoute', 'auto'); set('lgLanHost', c.host); set('lgHost', '100.64.0.250'); set('lgPort', c.port); set('lgUser', c.user);
     set('lgKey', c.key); set('lgWorkdir', c.workdir); set('lgWebPort', c.webPort);
   })()`);
   await wait(2500);

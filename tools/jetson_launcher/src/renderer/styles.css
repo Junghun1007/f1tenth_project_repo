@@ -47,7 +47,7 @@ label > input, label > select, label > div { margin-top: 3px; color: var(--text)
 .actions { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
 .dot.ok { background: var(--ok-fill); } .dot.warn { background: #ef9f27; } .dot.bad { background: var(--danger-fill); }
-.status-line { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 12px; }
+.status-line { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); margin-top: 12px; }
 
 .screen { height: 100%; }
 #login { display: flex; align-items: center; justify-content: center; padding: 16px; }

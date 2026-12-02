@@ -18,13 +18,15 @@ function writeJson(file: string, data: unknown) {
 
 export function defaultProfile(): Profile {
   return {
-    id: "autopilot03", name: "autopilot03 (Tailscale)", host: "100.82.192.11", port: 22, user: "autopilot03", keyPath: "~/.ssh/id_ed25519",
+    id: "autopilot03", name: "autopilot03 (Tailscale)", host: "100.82.192.11", lanHost: "autopilot03-desktop.local", route: "auto", port: 22, user: "autopilot03", keyPath: "~/.ssh/id_ed25519",
     workdir: "/home/autopilot03/Desktop/1113ML/f1tenth_project_repo", webPort: 8765, extraEnv: "", presets: defaultPresets(), presetsVersion: PRESETS_VERSION,
   };
 }
 
 /** 기본 프리셋 버전이 올라가면 저장된 프리셋을 새 기본값으로 바꾼다 */
 export function migrate(p: Profile): Profile {
+  // 연결 방식이 생기기 전 프로필: 기본 젯슨이면 와이파이 주소를 채워 준다
+  if (p.route === undefined) p = { ...p, route: "auto", lanHost: p.lanHost ?? (p.id === "autopilot03" ? "autopilot03-desktop.local" : "") };
   if ((p.presetsVersion ?? 1) >= PRESETS_VERSION) return p;
   return { ...p, presets: defaultPresets(), presetsVersion: PRESETS_VERSION };
 }

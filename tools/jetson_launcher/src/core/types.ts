@@ -19,10 +19,18 @@ export interface Preset {
   useDefaults?: boolean;
 }
 
+/** 연결 방식: auto = 같은 와이파이 주소가 응답하면 그쪽, 아니면 Tailscale */
+export type Route = "auto" | "tailscale" | "lan";
+export type Via = "tailscale" | "lan";
+
 export interface Profile {
   id: string;
   name: string;
+  /** Tailscale 주소 */
   host: string;
+  /** 같은 와이파이에서 쓸 주소 (예: autopilot03-desktop.local 또는 192.168.x.x) */
+  lanHost?: string;
+  route?: Route;
   port: number;
   user: string;
   keyPath: string;
@@ -66,6 +74,9 @@ export type SshState = "disconnected" | "connecting" | "connected" | "reconnecti
 export interface StatusSnapshot {
   ssh: SshState;
   rttMs?: number;
+  /** 지금 연결에 쓴 경로와 주소 */
+  via?: Via;
+  activeHost?: string;
   tailscale: TailscaleState;
   reach?: Reach;
   remote?: RemoteStatus;

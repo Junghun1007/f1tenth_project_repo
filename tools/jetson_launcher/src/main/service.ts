@@ -6,6 +6,7 @@ import { remotePath, shQuote } from "../core/shell";
 import { canStart } from "../core/conflicts";
 import { parseRemoteStatus, parseTailscale, REMOTE_STATUS_SCRIPT } from "../core/status";
 import type { Profile, StatusSnapshot } from "../core/types";
+import { targets, type Target } from "../core/route";
 import { NEED_PASSPHRASE, SshManager, type SshConnectOptions } from "./ssh";
 import { tailscaleStatusJson } from "./tailscale";
 import { probe } from "./probe";
@@ -27,6 +28,8 @@ export const SUDOERS_HINT = (user: string) =>
 export class LauncherService {
   readonly ssh = new SshManager();
   private profile: Profile | null = null;
+  /** 이번 연결에 쓴 경로·주소 */
+  private target: Target | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private slow = false;
   private snapshot: StatusSnapshot = { ssh: "disconnected", tailscale: { state: "unknown" }, webReady: false };
@@ -53,16 +56,34 @@ export class LauncherService {
     this.slow = slow;
   }
 
-  async connect(profile: Profile, verifyHost: SshConnectOptions["verifyHost"], passphrase?: string): Promise<Result & { needPassphrase?: boolean }> {
+  /** 연결 방식에 맞는 주소를 고른다. 자동이면 같은 와이파이 주소가 바로 응답할 때만 그쪽을 쓴다 */
+  private async pickTarget(profile: Profile): Promise<Target | null> {
+    const list = targets(profile);
+    if (list.length <= 1) return list[0] ?? null;
+    for (const t of list.slice(0, -1)) {
+      if ((await probe(t.host, profile.port, 800)).ok) return t;
+    }
+    return list[list.length - 1];
+  }
+
+  async connect(
+    profile: Profile, verifierFor: (host: string) => SshConnectOptions["verifyHost"], passphrase?: string,
+  ): Promise<Result & { needPassphrase?: boolean }> {
     this.disconnect();
+    const target = await this.pickTarget(profile);
+    if (!target) return { ok: false, error: "접속할 주소가 없습니다 (연결 방식에 맞는 주소를 입력하세요)" };
     this.profile = profile;
+    this.target = target;
     try {
-      await this.ssh.connect({ host: profile.host, port: profile.port, user: profile.user, keyPath: profile.keyPath, passphrase, verifyHost });
+      await this.ssh.connect({ host: target.host, port: profile.port, user: profile.user, keyPath: profile.keyPath, passphrase, verifyHost: verifierFor(target.host) });
     } catch (e) {
       const m = errMsg(e);
       if (m === NEED_PASSPHRASE) return { ok: false, needPassphrase: true };
       if (/authentication/i.test(m)) {
-        return { ok: false, error: `키 인증에 실패했습니다. 젯슨에 공개키를 등록하세요: ssh-copy-id -i ${profile.keyPath}.pub ${profile.user}@${profile.host}` };
+        return { ok: false, error: `키 인증에 실패했습니다. 젯슨에 공개키를 등록하세요: ssh-copy-id -i ${profile.keyPath}.pub ${profile.user}@${target.host}` };
+      }
+      if (target.via === "lan" && /ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|ECONNREFUSED|Timed out/i.test(m)) {
+        return { ok: false, error: `같은 와이파이 주소(${target.host})로 접속하지 못했습니다: ${m}` };
       }
       return { ok: false, error: m };
     }
@@ -84,6 +105,7 @@ export class LauncherService {
     this.ssh.close();
     this.webLocalPort = null;
     this.profile = null;
+    this.target = null;
     this.snapshot = { ssh: "disconnected", tailscale: { state: "unknown" }, webReady: false };
     this.ev.webUrl(null);
     this.ev.status(this.snapshot);
@@ -118,7 +140,8 @@ export class LauncherService {
   private async pollOnce() {
     const profile = this.profile;
     if (!profile) return;
-    const [tsJson, reach] = await Promise.all([tailscaleStatusJson(), probe(profile.host, profile.port)]);
+    const target = this.target ?? { via: "tailscale" as const, host: profile.host };
+    const [tsJson, reach] = await Promise.all([tailscaleStatusJson(), probe(target.host, profile.port)]);
     const tailscale = parseTailscale(tsJson, profile.host);
     let remote = this.snapshot.remote;
     let error: string | undefined;
@@ -134,7 +157,7 @@ export class LauncherService {
     if (remote) this.detectEnded(remote.sessions.map((s) => s.name));
     const webUrl = this.webLocalPort ? `http://127.0.0.1:${this.webLocalPort}/` : undefined;
     const wasReady = this.snapshot.webReady;
-    this.snapshot = { ssh: this.ssh.state, rttMs: this.snapshot.rttMs, tailscale, reach, remote, webReady, webUrl, error };
+    this.snapshot = { ssh: this.ssh.state, rttMs: this.snapshot.rttMs, via: target.via, activeHost: target.host, tailscale, reach, remote, webReady, webUrl, error };
     this.ev.status(this.snapshot);
     if (webReady !== wasReady) this.ev.webUrl(webReady && webUrl ? webUrl : null);
     if (this.profile === profile) this.schedule(this.slow ? 10000 : 2000);

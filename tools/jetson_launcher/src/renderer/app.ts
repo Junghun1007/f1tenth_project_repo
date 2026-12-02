@@ -2,6 +2,7 @@ import { AUTO_DRIVE_FIELDS } from "../core/autoDriveForm";
 import { rosCommand, sessionName } from "../core/commands";
 import { canStart } from "../core/conflicts";
 import type { Hardware, Preset, Profile, Reach, StatusSnapshot } from "../core/types";
+import { targets, VIA_LABEL } from "../core/route";
 import { $, alertBox, confirmBox, elapsed, h, jl, modal, setModalHooks } from "./dom";
 import { closeAllTerminals, ensureDefaultTerminal, initTabs, openTerminal, openWebTab, reattachDead, setWebHidden } from "./tabs";
 
@@ -13,7 +14,7 @@ let lastSsh = "disconnected";
 
 const field = (id: string) => $<HTMLInputElement>(id);
 const LOGIN_FIELDS: [keyof Profile, string][] = [
-  ["name", "lgName"], ["host", "lgHost"], ["user", "lgUser"], ["port", "lgPort"],
+  ["name", "lgName"], ["route", "lgRoute"], ["lanHost", "lgLanHost"], ["host", "lgHost"], ["user", "lgUser"], ["port", "lgPort"],
   ["keyPath", "lgKey"], ["workdir", "lgWorkdir"], ["webPort", "lgWebPort"], ["extraEnv", "lgExtraEnv"],
 ];
 
@@ -22,7 +23,7 @@ const LOGIN_FIELDS: [keyof Profile, string][] = [
 function fillLogin(p: Profile) {
   const sel = $<HTMLSelectElement>("lgProfile");
   sel.replaceChildren(...profiles.map((x) => h("option", { value: x.id, selected: x.id === p.id }, x.name || x.id)));
-  for (const [k, id] of LOGIN_FIELDS) field(id).value = String(p[k] ?? "");
+  for (const [k, id] of LOGIN_FIELDS) field(id).value = String(p[k] ?? (k === "route" ? "auto" : ""));
   checkTailscale();
 }
 
@@ -42,14 +43,21 @@ function checkTailscale(delay = 300) {
   clearTimeout(checkTimer);
   checkTimer = window.setTimeout(async () => {
     if ($("login").classList.contains("hidden")) return;
-    const host = field("lgHost").value.trim();
+    const route = field("lgRoute").value as Profile["route"];
+    const host = route === "lan" ? "" : field("lgHost").value.trim();
+    const lanHost = route === "tailscale" ? "" : field("lgLanHost").value.trim();
     const box = $("lgTailscale");
     const seq = ++checkSeq;
-    if (!host) box.replaceChildren();
+    if (!host && !lanHost) box.replaceChildren();
     else {
-      const r = await jl().check(host, Number(field("lgPort").value) || 22);
+      const r = await jl().check(host, Number(field("lgPort").value) || 22, lanHost || undefined);
       // 확인 중에 입력이 바뀌었으면 옛 결과는 버린다
-      if (seq === checkSeq) box.replaceChildren(tailscaleBadge(r.tailscale.state), reachBadge(r.reach));
+      if (seq === checkSeq) {
+        box.replaceChildren(
+          ...(lanHost ? [reachBadge(r.lanReach, "와이파이")] : []),
+          ...(host ? [tailscaleBadge(r.tailscale.state), reachBadge(r.reach, "Tailscale")] : []),
+        );
+      }
     }
     checkTailscale(2000);
   }, delay);
@@ -72,9 +80,9 @@ function reachLabel(r?: Reach): [string, string] {
   return r.ok ? ["ok", `응답 · ${r.ms} ms`] : ["bad", "응답 없음"];
 }
 
-function reachBadge(r: Reach): HTMLElement {
+function reachBadge(r: Reach | undefined, via: string): HTMLElement {
   const [cls, label] = reachLabel(r);
-  return h("span", {}, h("span", { class: `dot ${cls}` }), `젯슨 ${label}`);
+  return h("span", {}, h("span", { class: `dot ${cls}` }), `젯슨(${via}) ${label}`);
 }
 
 async function onConnect(e: Event) {
@@ -82,6 +90,10 @@ async function onConnect(e: Event) {
   const sel = $<HTMLSelectElement>("lgProfile");
   const base = profiles.find((p) => p.id === sel.value)!;
   const p = readLogin(base);
+  if (!targets(p).length) {
+    $("lgError").textContent = p.route === "lan" ? "와이파이 주소를 입력하세요" : p.route === "tailscale" ? "Tailscale 주소를 입력하세요" : "와이파이 또는 Tailscale 주소를 입력하세요";
+    return;
+  }
   profiles = await jl().profiles.save(p);
   profile = p;
   $("lgError").textContent = "";
@@ -119,7 +131,7 @@ async function askPassphrase(): Promise<string | null> {
 function showMain() {
   $("login").classList.add("hidden");
   $("main").classList.remove("hidden");
-  $("tbTitle").textContent = `${profile!.name} · ${profile!.user}@${profile!.host}`;
+  renderTitle();
   selectedPreset ||= profile!.presets[0]?.id ?? "";
   renderPresets();
   renderStartForm();
@@ -136,6 +148,13 @@ async function disconnect() {
   checkTailscale(0);
 }
 
+function renderTitle() {
+  if (!profile) return;
+  const host = status?.activeHost ?? profile.host;
+  const via = status?.via ? ` (${VIA_LABEL[status.via]})` : "";
+  $("tbTitle").textContent = `${profile.name} · ${profile.user}@${host}${via}`;
+}
+
 function sshLabel(s: StatusSnapshot): [string, string] {
   switch (s.ssh) {
     case "connected": return ["ok", `연결됨${s.rttMs !== undefined ? ` · ${s.rttMs} ms` : ""}`];
@@ -149,6 +168,7 @@ function renderStatus() {
   const s = status;
   if (!s) return;
   const [sc, st] = sshLabel(s);
+  renderTitle();
   $("tbSsh").replaceChildren(h("span", { class: `dot ${sc}` }), `SSH ${st}`);
   const tbWeb = $<HTMLButtonElement>("tbWeb");
   tbWeb.disabled = !s.webReady;
@@ -162,7 +182,7 @@ function renderStatus() {
   const viewers = r?.nxViewers ?? 0;
   $("statusRows").replaceChildren(
     row("Tailscale", ts[0], ts[1]),
-    row("젯슨", reach[0], reach[1]),
+    row(s.via ? `젯슨 (${VIA_LABEL[s.via]})` : "젯슨", reach[0], reach[1]),
     row("SSH", sc, st),
     row("NoMachine 서버", nx[0], nx[1]),
     row("화면 수신", "", r ? (viewers ? `${viewers}명` : "없음") : "?", viewers > 0),
@@ -396,6 +416,8 @@ async function init() {
   fillLogin(profiles[0]);
   $("lgProfile").addEventListener("change", (e) => fillLogin(profiles.find((p) => p.id === (e.target as HTMLSelectElement).value)!));
   field("lgHost").addEventListener("input", () => checkTailscale());
+  field("lgLanHost").addEventListener("input", () => checkTailscale());
+  field("lgRoute").addEventListener("change", () => checkTailscale(0));
   field("lgPort").addEventListener("input", () => checkTailscale());
   $("loginForm").addEventListener("submit", onConnect);
   $("lgPickKey").addEventListener("click", async () => {

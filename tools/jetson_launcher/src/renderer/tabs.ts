@@ -96,15 +96,13 @@ export async function openTerminal(attach?: string) {
   t.termId = r.value;
   term.onData((d) => t.termId && !t.dead && jl().term.write(t.termId, d));
   term.onResize(({ cols, rows }) => t.termId && jl().term.resize(t.termId, cols, rows));
-  // OS별 복사·붙여넣기: 선택이 있으면 Ctrl/Cmd+C는 복사
+  // 복사: 선택이 있으면 Cmd+C(맥) / Ctrl+Shift+C는 복사.
+  // 붙여넣기는 직접 처리하지 않는다: 앱 편집 메뉴(Cmd+V)·브라우저 붙여넣기 이벤트를 xterm이 이미 받으므로
+  // 여기서 또 보내면 두 번 붙는다.
   term.attachCustomKeyEventHandler((e) => {
     const mod = jl().platform === "darwin" ? e.metaKey : e.ctrlKey && e.shiftKey;
     if (e.type === "keydown" && mod && e.key.toLowerCase() === "c" && term.hasSelection()) {
       navigator.clipboard.writeText(term.getSelection());
-      return false;
-    }
-    if (e.type === "keydown" && mod && e.key.toLowerCase() === "v") {
-      navigator.clipboard.readText().then((s) => t.termId && jl().term.write(t.termId, s));
       return false;
     }
     return true;
