@@ -562,6 +562,7 @@ function applyLiteLayout() {
   $("litePanel").hidden = !on;
   if (on) { $("main").hidden = true; $("offNote").hidden = true; $("camPanel").hidden = true; }
   $("togPreview").disabled = on;
+  $("recGroup").hidden = on;   // 라이트 모드에서는 녹화도 끈다
   $("togBev").disabled = $("togCam").disabled = on || !$("togPreview").checked;
 }
 
@@ -978,6 +979,7 @@ function bind() {
     if (on) for (const id of ["togBev", "togCam"]) if ($(id).checked) { $(id).checked = false; $(id).dispatchEvent(new Event("change")); }
     applyLiteLayout();
     if (DEMO) return;
+    if (on) post("/api/record/stop").then((r) => { if (r.ok) $("recStatus").textContent = "라이트 모드: 녹화 종료 · " + r.reason; });
     post("/api/view", viewSettings());
     openEvents();
   });
