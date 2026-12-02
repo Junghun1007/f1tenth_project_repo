@@ -1,0 +1,145 @@
+import { app, BrowserWindow, dialog, ipcMain, WebContentsView, shell } from "electron";
+import { join } from "node:path";
+import type { Bounds } from "../core/api";
+import type { Profile } from "../core/types";
+import { LauncherService } from "./service";
+import { KnownHosts, ProfileStore } from "./store";
+import { runSmoke } from "./smoke";
+import { tailscaleStatusJson } from "./tailscale";
+import { parseTailscale } from "../core/status";
+
+const SMOKE_DIR = process.env.JL_SMOKE_DIR;
+if (SMOKE_DIR) app.setPath("userData", join(SMOKE_DIR, "userData"));
+
+let win: BrowserWindow | null = null;
+let webView: WebContentsView | null = null;
+let webUrl: string | null = null;
+let webBounds: Bounds | null = null;
+
+const store = new ProfileStore(join(app.getPath("userData"), "profiles.json"));
+const knownHosts = new KnownHosts(join(app.getPath("userData"), "known_hosts.json"));
+
+const send = (ch: string, ...args: unknown[]) => {
+  if (win && !win.isDestroyed()) win.webContents.send(ch, ...args);
+};
+
+const service = new LauncherService({
+  status: (s) => send("status", s),
+  sessionEnded: (e) => send("session-ended", e),
+  termData: (id, d) => send("term-data", id, d),
+  termExit: (id) => send("term-exit", id),
+  webUrl: (url) => {
+    webUrl = url;
+    send("web-url", url);
+    if (webView && url && webBounds) webView.webContents.loadURL(url).catch(() => {});
+  },
+});
+
+// 호스트 키 확인: 렌더러에 묻고 답을 기다린다
+let hostKeySeq = 0;
+const hostKeyWaiters = new Map<number, (ok: boolean) => void>();
+ipcMain.on("hostkey-answer", (_e, id: number, ok: boolean) => {
+  hostKeyWaiters.get(id)?.(ok);
+  hostKeyWaiters.delete(id);
+});
+
+function verifierFor(p: Profile) {
+  const key = `${p.host}:${p.port}`;
+  return async (fp: string) => {
+    const saved = knownHosts.get(key);
+    if (saved === fp) return true;
+    const id = ++hostKeySeq;
+    const ok = await new Promise<boolean>((resolve) => {
+      hostKeyWaiters.set(id, resolve);
+      send("hostkey-ask", { id, host: key, fingerprint: fp, changed: saved !== undefined });
+    });
+    if (ok && saved === undefined) knownHosts.set(key, fp);
+    // 지문이 바뀐 경우는 이번 접속만 허용하지 않는다: 렌더러가 거부만 제공
+    return ok && saved === undefined;
+  };
+}
+
+function ensureWebView(): WebContentsView {
+  if (webView) return webView;
+  webView = new WebContentsView({ webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  webView.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: "deny" };
+  });
+  return webView;
+}
+
+ipcMain.handle("profiles:list", () => store.list());
+ipcMain.handle("profiles:save", (_e, p: Profile) => store.save(p));
+ipcMain.handle("profiles:remove", (_e, id: string) => store.remove(id));
+ipcMain.handle("profiles:pickKey", async () => {
+  const r = await dialog.showOpenDialog(win!, { title: "SSH 개인키 선택", properties: ["openFile", "showHiddenFiles"] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle("connect", (_e, id: string, passphrase?: string) => {
+  const p = store.get(id);
+  if (!p) return { ok: false, error: "프로필이 없습니다" };
+  return service.connect(p, verifierFor(p), passphrase);
+});
+ipcMain.handle("disconnect", () => service.disconnect());
+ipcMain.handle("tailscale", async (_e, host: string) => parseTailscale(await tailscaleStatusJson(), host));
+ipcMain.handle("session:start", (_e, profileId: string, presetId: string, opts?: { useDefaults?: boolean }) => {
+  const p = store.get(profileId);
+  return p ? service.start(p, presetId, opts) : { ok: false, error: "프로필이 없습니다" };
+});
+ipcMain.handle("session:stop", (_e, name: string) => service.stop(name));
+ipcMain.handle("session:kill", (_e, name: string) => service.kill(name));
+ipcMain.handle("nomachine", (_e, on: boolean) => service.nomachine(on));
+ipcMain.handle("term:open", (_e, opts) => service.openTerm(opts));
+ipcMain.on("term:write", (_e, id: number, data: string) => service.termWrite(id, data));
+ipcMain.on("term:resize", (_e, id: number, c: number, r: number) => service.termResize(id, c, r));
+ipcMain.on("term:close", (_e, id: number) => service.termClose(id));
+ipcMain.on("web:show", (_e, b: Bounds) => {
+  if (!win) return;
+  const v = ensureWebView();
+  webBounds = b;
+  if (!win.contentView.children.includes(v)) {
+    win.contentView.addChildView(v);
+    if (webUrl) v.webContents.loadURL(webUrl).catch(() => {});
+  }
+  v.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+});
+ipcMain.on("web:hide", () => {
+  webBounds = null;
+  if (win && webView && win.contentView.children.includes(webView)) win.contentView.removeChildView(webView);
+});
+ipcMain.on("web:reload", () => {
+  if (webView && webUrl) webView.webContents.loadURL(webUrl).catch(() => {});
+});
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 820, minWidth: 900, minHeight: 600, title: "Jetson Launcher",
+    webPreferences: { preload: join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  win.loadFile(join(__dirname, "renderer", "index.html"));
+  if (SMOKE_DIR) win.webContents.once("did-finish-load", () => runSmoke(win!, SMOKE_DIR, () => webView));
+  win.on("minimize", () => service.setSlow(true));
+  win.on("restore", () => service.setSlow(false));
+  win.on("blur", () => service.setSlow(false));
+  win.on("close", (e) => {
+    const running = service.runningCount();
+    if (running > 0 && win) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: "info", buttons: ["닫기", "취소"], defaultId: 0, cancelId: 1,
+        message: "실행 중인 세션은 젯슨에서 계속 실행됩니다.", detail: "다시 접속하면 이어서 보고 종료할 수 있습니다.",
+      });
+      if (choice === 1) e.preventDefault();
+    }
+  });
+  win.on("closed", () => {
+    win = null;
+    webView = null;
+  });
+}
+
+app.whenReady().then(createWindow);
+app.on("window-all-closed", () => {
+  service.disconnect();
+  app.quit();
+});

@@ -1,0 +1,46 @@
+{
+  "name": "jetson-launcher",
+  "version": "0.1.0",
+  "description": "SSH launcher, status board, terminal and web GUI viewer for the F1TENTH Jetson",
+  "main": "dist/main.js",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "dev-ssh": "node scripts/dev-ssh-server.mjs",
+    "dist": "node build.mjs && electron-builder"
+  },
+  "build": {
+    "appId": "dev.f1tenth.jetsonlauncher",
+    "productName": "Jetson Launcher",
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "mac": {
+      "target": "dmg"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "ssh2": "^1.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "@types/ssh2": "^1.15.1",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}
