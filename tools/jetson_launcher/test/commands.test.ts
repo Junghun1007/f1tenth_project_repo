@@ -7,7 +7,7 @@ import type { Preset, Profile } from "../src/core/types";
 const auto: Preset = {
   id: "auto", name: "자동 주행", kind: "launch", pkg: "vehicle_bringup", target: "auto_drive.launch.py",
   args: "", session: "jl_auto_drive", hardware: ["OAK", "VESC"], form: "auto_drive",
-  formValues: { mode: "drive", tunnel_enabled: true, speed_mps: "1.5", min_speed_mps: "", adaptive_avoidance: false, erpm_source: "", extra: "" },
+  formValues: { mode: "drive", tunnel_enabled: true, speed_mps: "1.5", min_speed_mps: "", erpm_source: "", extra: "" },
 };
 const profile: Profile = {
   id: "p", name: "car", host: "h", port: 22, user: "jetson", keyPath: "~/.ssh/id_ed25519",
@@ -37,7 +37,7 @@ describe("remotePath", () => {
 
 describe("autoDriveArgs", () => {
   it("emits filled fields in form order and drops empty ones", () => {
-    expect(autoDriveArgs(auto.formValues!)).toEqual(["mode:=drive", "tunnel_enabled:=true", "speed_mps:=1.5", "adaptive_avoidance:=false"]);
+    expect(autoDriveArgs(auto.formValues!)).toEqual(["mode:=drive", "tunnel_enabled:=true", "speed_mps:=1.5"]);
   });
 });
 
@@ -46,7 +46,7 @@ describe("rosCommand", () => {
     expect(rosCommand({ ...auto, useDefaults: true })).toBe("ros2 launch vehicle_bringup auto_drive.launch.py");
   });
   it("adds quoted form args", () => {
-    expect(rosCommand(auto)).toBe("ros2 launch vehicle_bringup auto_drive.launch.py mode:=drive tunnel_enabled:=true speed_mps:=1.5 adaptive_avoidance:=false");
+    expect(rosCommand(auto)).toBe("ros2 launch vehicle_bringup auto_drive.launch.py mode:=drive tunnel_enabled:=true speed_mps:=1.5");
   });
   it("keeps a value with spaces and metacharacters as one argument", () => {
     const p = { ...auto, formValues: { ...auto.formValues!, speed_mps: "1 ; reboot" } };
@@ -103,7 +103,7 @@ describe("auto_drive default preset", () => {
     const { defaultPresets } = await import("../src/core/presets");
     const p = defaultPresets().find((x) => x.id === "auto_drive")!;
     expect(rosCommand(p)).toBe(
-      "ros2 launch vehicle_bringup auto_drive.launch.py mode:=drive tunnel_enabled:=true tunnel_valid_handover:=true tunnel_inside_rgb_fps:=15 boundary_return:=true traffic_light_enabled:=true adaptive_avoidance:=false",
+      "ros2 launch vehicle_bringup auto_drive.launch.py mode:=drive tunnel_enabled:=true tunnel_valid_handover:=true tunnel_inside_rgb_fps:=15 boundary_return:=true traffic_light_enabled:=true",
     );
   });
 });

@@ -173,7 +173,6 @@ public:
     if (mode != "detect" && mode != "drive") throw std::invalid_argument("mode must be detect or drive");
     rcl_interfaces::msg::ParameterDescriptor startup_only;
     startup_only.read_only = true;
-    rc_.adaptive_avoidance = declare_parameter<bool>("adaptive_avoidance", false, startup_only);
     rc_.boundary_return = declare_parameter<bool>("boundary_return", false, startup_only);
     rc_.wheelbase = declare_parameter<double>("vehicle.wheelbase_m", 0.33);
     rc_.wheel_diameter_m = declare_parameter<double>("vehicle.wheel_diameter_m", 0.1095);
@@ -1248,7 +1247,6 @@ private:
       if (!*rec_) { rec_.reset(); return {false, "폴더를 만들 수 없음: " + dir}; }
       *rec_ << std::setprecision(10)
             << "t,pose_x,pose_y,pose_yaw,speed,yaw_rate,state,plan_mode,rollout_ok,obstacle_active,left,right,path,plan,cones,center";
-      if (rc_.adaptive_avoidance) *rec_ << ",adaptive_decision,adaptive_near_m,adaptive_far_m,adaptive_reference";
       if (rc_.boundary_return) *rec_ << ",boundary_return_side,boundary_return_decision";
       *rec_ << '\n';
       rec_dir_ = dir;
@@ -1276,7 +1274,6 @@ private:
         << ",\"wheelbase\":" << rc_.wheelbase << ",\"vehicle_length\":" << registry_.get("plan.vehicle_length_m")
         << ",\"vehicle_width\":" << registry_.get("plan.vehicle_width_m") << ",\"rear_overhang\":" << registry_.get("plan.vehicle_rear_overhang_m")
         << ",\"cone_size\":" << registry_.get("object.cone_size_m") << ",\"memory_mode\":" << registry_.get("memory.mode");
-      if (rc_.adaptive_avoidance) m << ",\"adaptive_avoidance\":true";
       if (rc_.boundary_return) m << ",\"boundary_return\":true";
       if (perf) m << ",\"perf_log\":true";
       m << "}\n";
@@ -1371,9 +1368,6 @@ private:
     put_pts(o, f.plan_path, 40); o << ',';
     put_pts(o, f.cones_world, 60); o << ',';
     put_pts(o, f.center, 40);
-    if (rc_.adaptive_avoidance) {
-      o << ',' << f.adaptive_decision << ',' << f.adaptive_near_m << ',' << f.adaptive_far_m << ',' << int(f.adaptive_reference);
-    }
     if (rc_.boundary_return) o << ',' << f.boundary_return_side << ',' << f.boundary_return_decision;
     o << '\n';
     if (++rec_frames_ % 30 == 0) o.flush();

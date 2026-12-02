@@ -5,6 +5,7 @@
 
 #include <array>
 #include <deque>
+#include <optional>
 
 namespace auto_control::drive {
 
@@ -23,9 +24,10 @@ public:
   // The previous approach and current observations are in the current capture frame.
   BoundaryReturnResult observe(const LaneObservation & lane, const Pose2 & pose,
                                const std::vector<Vec2> & approach, bool avoiding, const PlannerParams & params);
-  PlanResult plan(BoundaryReturnResult & observation, AvoidancePlanner & solver, const LaneObservation & lane,
-                  const std::vector<Vec2> & cones, const Pose2 & pose, double speed, double steer,
-                  const PlannerParams & params, const ControlParams & control, double deceleration);
+  // Only a validated correction replaces the normal planner's result for this frame.
+  std::optional<PlanResult> plan(BoundaryReturnResult & observation, const std::vector<Vec2> & cones,
+                                 const Pose2 & pose, double speed, double steer, const PlannerParams & params,
+                                 const ControlParams & control, double deceleration) const;
   void reset() { *this = {}; }
 
 private:
@@ -40,12 +42,5 @@ private:
   double last_capture_{-1e9};
   int departure_{0};
   int inside_frames_{0};
-  std::vector<Vec2> previous_world_;
-  double previous_cap_{std::numeric_limits<double>::infinity()};
-  double previous_time_{-1e9};
-
-  PlanResult retain(const std::vector<Vec2> & cones, const Pose2 & pose, double time, double speed,
-                    double steer, const PlannerParams & params, const ControlParams & control,
-                    double deceleration) const;
 };
 }  // namespace auto_control::drive

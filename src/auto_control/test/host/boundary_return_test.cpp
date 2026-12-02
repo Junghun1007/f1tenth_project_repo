@@ -1,5 +1,6 @@
 #include "check.hpp"
 #include "auto_control/drive/core/boundary_return.hpp"
+#include "auto_control/drive/core/cone_memory.hpp"
 
 #include <string_view>
 
@@ -26,12 +27,11 @@ TEST(boundary_identity_is_established_before_the_return) {
     const Pose2 centered{}, outside{0.12, side * 0.24, 0.0};
     const PlannerParams p;
     const ControlParams c;
-    AvoidancePlanner solver(p, c);
     BoundaryReturn tracker;
     const auto initial = observation(1.0, centered, true, true);
     auto result = tracker.observe(initial, centered, {}, false, p);
     CHECK(result.side == 0);
-    CHECK(tracker.plan(result, solver, initial, {}, centered, 0.5, 0, p, c, 0.5).rollout_ok);
+    CHECK(!tracker.plan(result, {}, centered, 0.5, 0, p, c, 0.5));
 
     const auto visible_other = observation(1.08, centered, side < 0, side > 0, true);
     auto other = tracker.observe(visible_other, centered, {}, true, p);
@@ -44,15 +44,24 @@ TEST(boundary_identity_is_established_before_the_return) {
     auto return_lane = tracker.observe(crossed, outside, {}, true, p);
     CHECK(return_lane.side == side);
     CHECK(return_lane.returning && return_lane.corrected.has_value());
-    auto return_path = tracker.plan(return_lane, solver, *return_lane.corrected, {}, outside, .5, 0, p, c, .5);
-    CHECK(return_path.rollout_ok && return_path.path_local.size() >= 4);
+    const auto return_path = tracker.plan(return_lane, {}, outside, .5, 0, p, c, .5);
+    CHECK(return_path && return_path->rollout_ok && return_path->path_local.size() >= 4);
     CHECK(std::string_view(return_lane.decision) == "return");
+
+    auto short_return = return_lane;
+    short_return.corrected->center.resize(4);
+    short_return.corrected->path = short_return.corrected->center;
+    CHECK(!tracker.plan(short_return, {}, outside, .5, 0, p, c, .5));
+    CHECK(std::string_view(short_return.decision) == "short");
+
+    const auto near_cone = to_world({0.27, 0.0}, outside);
+    CHECK(!tracker.plan(return_lane, {near_cone}, outside, .5, 0, p, c, .5));
+    CHECK(std::string_view(return_lane.decision) == "blocked");
 
     const auto missing = observation(1.3, outside, false, false);
     auto hidden = tracker.observe(missing, outside, {}, true, p);
     CHECK(hidden.uncertain && hidden.side == side);
-    auto retained = tracker.plan(hidden, solver, missing, {}, outside, .5, 0, p, c, .5);
-    CHECK(retained.rollout_ok && retained.speed_cap > 0 && retained.speed_cap <= c.obstacle_speed);
+    CHECK(!tracker.plan(hidden, {}, outside, .5, 0, p, c, .5));
 
     const auto later_other = observation(1.55, outside, side < 0, side > 0, true);
     auto known = tracker.observe(later_other, outside, {}, true, p);

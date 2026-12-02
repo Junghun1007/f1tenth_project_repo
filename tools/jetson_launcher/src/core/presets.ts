@@ -9,7 +9,7 @@ export function defaultPresets(): Preset[] {
     { id: "auto_drive", name: "자율 주행", kind: "launch", pkg: "vehicle_bringup", target: "auto_drive.launch.py", args: "",
       session: "jl_auto_drive", hardware: ["OAK", "VESC"], form: "auto_drive",
       formValues: { mode: "drive", tunnel_enabled: true, tunnel_valid_handover: true, tunnel_inside_rgb_fps: "15", boundary_return: true, traffic_light_enabled: true,
-        speed_mps: "", min_speed_mps: "", adaptive_avoidance: false, erpm_source: "", extra: "" } },
+        speed_mps: "", min_speed_mps: "", erpm_source: "", extra: "" } },
     { id: "manual_drive", name: "수동 주행", kind: "launch", pkg: "vehicle_bringup", target: "manual_drive_with_dynamics.launch.py",
       args: "vesc_port:=/dev/ttyTHS1 controller_name_contains:=8BitDo input_mode:=slcan slcan_channel:=/dev/ttyACM0 slcan_bitrate:=500000 can_controller_id:=112",
       session: "jl_manual_drive", hardware: ["VESC"], form: "generic" },

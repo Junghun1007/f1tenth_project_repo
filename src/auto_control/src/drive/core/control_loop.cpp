@@ -74,10 +74,6 @@ void ControlLoop::apply_settings(const Settings & s) {
   pp.max_steer_rad = rc_.steering.max_steer_rad;
   pp.steer_rate_rad_s = s.steering_rate_rad_s;
   planner_.set_params(pp, s.control);
-  if (rc_.adaptive_avoidance) {
-    const double deceleration = s.lon.mode == 2 ? s.lon.duty_only.planning_deceleration_mps2 : s.planning_decel;
-    adaptive_.set_params(pp, s.control, mp, deceleration);
-  }
   lon_.set_params(s.lon);
   auto sp = rc_.steering;
   sp.steering_current_weight = s.steering_current_weight;
@@ -240,12 +236,6 @@ void ControlLoop::on_handover_mode(const std::string & mode, double t) { std::lo
 void ControlLoop::on_detections(const DetectionFrame & f) {
   std::lock_guard<std::mutex> l(m_);
   if (obstacles_suspended_ || f.detector_generation != detector_generation_) return;
-  if (rc_.adaptive_avoidance && lane_source_ == LaneSource::RGB && f.depth_valid) {
-    const double t_pose = (f.depth_time > 0 ? f.depth_time : f.capture_time) + s_.obs_time_offset_s;
-    auto pose = odom_pose_at(t_pose);
-    if (!pose) pose = odom_pose_at(f.capture_time);
-    if (pose) adaptive_.observe_cones(*pose, f.capture_time, f.cones);
-  }
   pending_det_ = f;
 }
 
@@ -264,7 +254,6 @@ bool ControlLoop::activate_detector(std::uint64_t generation, bool require_stand
   std::lock_guard<std::mutex> l(m_);
   if (require_standstill && !detector_switch_allowed_locked()) return false;
   detector_generation_ = generation;
-  adaptive_.clear();
   pending_det_.reset();
   last_det_ = {};
   latest_sl_.clear();
@@ -309,7 +298,6 @@ void ControlLoop::on_refit_done(bool ok, const std::string & reason, double t) {
 
 void ControlLoop::clear_lane_path() {
   lane_ = {};
-  adaptive_.clear_lane();
   boundary_return_.reset();
   accepted_lane_pose_.reset();
   lane_departure_ = {};
@@ -321,7 +309,6 @@ void ControlLoop::clear_lane_path() {
 
 void ControlLoop::clear_memories() {
   memory_.clear();
-  adaptive_.clear();
   boundary_return_.reset();
   lane_mem_.clear();
   lane_mem_view_.clear();
@@ -411,7 +398,6 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
   if (s_.memory_mode == 0) integrate_detections();
   const bool source_changed = lane_source_ != source;
   if (source_changed) {
-    adaptive_.clear();
     boundary_return_.reset();
   }
   lane_source_ = source;
@@ -466,7 +452,6 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     stats_.record("corner_plan", tc, now_sec());
   }
   bool have_path = false;
-  AdaptivePlan adaptive;
   BoundaryReturnResult boundary;
   const bool allow_boundary = rc_.boundary_return && source == LaneSource::RGB && !obstacles_suspended_ &&
     sm_.state() == DriveState::Driving;
@@ -478,73 +463,53 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     const bool commit = s_.memory_mode == 2;
     std::vector<Vec2> blind;
     double blind_end = -1;
-    auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
-    // Keep the existing IR handover and any active lane-memory lock.
-    const bool experiment = rc_.adaptive_avoidance && source == LaneSource::RGB && !obstacles_suspended_ &&
-      observed_pose && (!source_changed || accepted);
+    const auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
     if (commit) lock_.refresh(blind_end);
     const auto * pin = commit ? lock_.pin() : nullptr;
-    const bool was_avoiding = plan_.obstacle_active || plan_.mode == PlanMode::Free;
-    const auto previous_plan_pose = plan_pose_;
-    if (experiment && !pin && cones.size() <= 1) {
-      // The existing local cone sequence is already the reference for a dense group.
-      const auto remembered = adaptive_.cones(pose_lane, now);
-      const double merge_distance = std::max(0.12, s_.memory.merge_distance);
-      for (const auto & cone : remembered) {
-        if (std::none_of(cones.begin(), cones.end(), [&](const auto & point) {
-          return std::hypot(point.x - cone.x, point.y - cone.y) < merge_distance;
-        })) cones.push_back(cone);
-      }
-    }
     if (recording) rec_cones_ = cones;
-    plan_pose_ = pose_lane;
-    double plan_time = lane_.capture_time;
-    bool corrected_boundary = false;
+
+    std::optional<PlanResult> corrected_plan;
     if (rc_.boundary_return && (pin || !blind.empty())) boundary_return_.reset();
     if (boundary_pose && !pin && blind.empty()) {
       const double return_start = now_sec();
       std::vector<Vec2> approach;
       approach.reserve(plan_.path_local.size());
       for (const auto & point : plan_.path_local) {
-        approach.push_back(to_local(to_world(point, previous_plan_pose), *boundary_pose));
+        approach.push_back(to_local(to_world(point, plan_pose_), *boundary_pose));
       }
       auto params = s_.planner;
       params.wheelbase = rc_.wheelbase;
       params.max_steer_rad = rc_.steering.max_steer_rad;
       params.steer_rate_rad_s = s_.steering_rate_rad_s;
-      const double deceleration = s_.lon.mode == 2 ? s_.lon.duty_only.planning_deceleration_mps2 : s_.planning_decel;
+      const bool was_avoiding = plan_.obstacle_active || plan_.mode == PlanMode::Free;
       boundary = boundary_return_.observe(lane, *boundary_pose, approach, was_avoiding, params);
       stats_.record("boundary_return", return_start, now_sec());
-      corrected_boundary = boundary.corrected.has_value() || boundary.uncertain;
-      const auto & input = boundary.corrected ? *boundary.corrected : (boundary.uncertain ? lane : lane_);
-      if (corrected_boundary) {
-        plan_pose_ = *boundary_pose;
-        plan_time = lane.capture_time;
-      }
-      plan_ = boundary_return_.plan(boundary, planner_, input, cones, plan_pose_, speed_, steer_.angle(),
-                                   params, s_.control, deceleration);
-      if (boundary.corrected && boundary.corrected->valid && plan_.rollout_ok && !boundary.uncertain) {
-        last_lane_t_ = now;
-      }
-    } else {
-      plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+      const double deceleration = s_.lon.mode == 2 ? s_.lon.duty_only.planning_deceleration_mps2 : s_.planning_decel;
+      corrected_plan = boundary_return_.plan(boundary, cones, *boundary_pose, speed_, steer_.angle(),
+                                             params, s_.control, deceleration);
     }
-    if (experiment && !corrected_boundary) {
-      if (!pin && blind.empty()) {
-        adaptive = adaptive_.plan(std::move(plan_), lane_, cones, pose_lane, speed_, steer_.angle(), now);
-        plan_ = std::move(adaptive.plan);
-      }
-      if (accepted) adaptive_.observe_lane(lane, pose_lane);
+
+    // Keep a same-frame baseline with its own path history, including if recovery is rejected.
+    plan_ = planner_.plan(lane_, cones, pose_lane, speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+    plan_pose_ = pose_lane;
+    double plan_time = lane_.capture_time;
+    double compute_ms = plan_.compute_ms;
+    if (corrected_plan) {
+      compute_ms += corrected_plan->compute_ms;
+      plan_ = std::move(*corrected_plan);
+      plan_pose_ = *boundary_pose;
+      plan_time = lane.capture_time;
+      last_lane_t_ = now;
     }
     {   // 회피 경로 탐색(Frenet DP·롤아웃)만의 시간. 콘이 없으면 중앙선 추종이라 거의 0
       const double t_plan = now_sec();
-      stats_.record("plan", t_plan, t_plan + plan_.compute_ms * 1e-3);
+      stats_.record("plan", t_plan, t_plan + compute_ms * 1e-3);
     }
     if (commit && lane_f_valid_) {   // 다음 고정에 쓸 이번 경로 (s, l)
       std::vector<Vec2> sl;
       sl.reserve(plan_.path_local.size());
       for (const auto & q : plan_.path_local) {
-        const auto point = corrected_boundary ? to_local(to_world(q, plan_pose_), pose_lane) : q;
+        const auto point = corrected_plan ? to_local(to_world(q, plan_pose_), pose_lane) : q;
         sl.push_back(project_sl(point, lane_f_));
       }
       lock_.set_last_plan(std::move(sl));
@@ -587,10 +552,6 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       for (auto & point : r.plan_path) point = to_local(to_world(point, plan_pose_), r.pose);
     }
     r.cones_world = rec_cones_;
-    r.adaptive_decision = adaptive.decision;
-    r.adaptive_near_m = adaptive.near_m;
-    r.adaptive_far_m = adaptive.far_m;
-    r.adaptive_reference = adaptive.restored_reference;
     r.boundary_return_side = boundary.side;
     r.boundary_return_decision = boundary.decision;
     on_record(r);
@@ -729,13 +690,6 @@ DriveState ControlLoop::state() const { std::lock_guard<std::mutex> l(m_); retur
 
 bool ControlLoop::cones_nearby() const {
   std::lock_guard<std::mutex> l(m_);
-  if (rc_.adaptive_avoidance && lane_source_ == LaneSource::RGB && !obstacles_suspended_) {
-    const auto pose = odom_pose();
-    for (const auto & cone : adaptive_.cones(pose, now_sec())) {
-      const auto q = to_local(cone, pose);
-      if (q.x > -0.6 && q.x < 3.5 && std::abs(q.y) < 1.0) return true;
-    }
-  }
   if (s_.memory_mode >= 1) {
     for (const auto & m : lane_mem_view_) if (m.x > -0.6 && m.x < 3.5 && std::abs(m.y) < 1.0) return true;
     return !last_det_.cones.empty();

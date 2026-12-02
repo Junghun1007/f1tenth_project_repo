@@ -282,44 +282,22 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
   return out;
 }
 
-PlanResult BoundaryReturn::retain(const Line & cones, const Pose2 & pose, double time, double speed,
-                                  double steer, const PlannerParams & p, const ControlParams & c,
-                                  double deceleration) const {
-  PlanResult out;
-  out.mode = PlanMode::Fallback;
-  out.rollout_ok = false;
-  out.speed_cap = 0;
-  if (previous_world_.size() < 4 || time - previous_time_ > kEdgeMemorySec) return out;
-  const auto path = local_line(previous_world_, pose);
-  const auto road = frenet_frame(path);
-  const auto available = road.arc.back() - project_sl({0, 0}, road).x;
-  if (available <= 0.22) return out;
-  Line local_cones = local_line(cones, pose);
-  auto trial = p;
-  trial.rollout_sec = std::min(p.rollout_sec, available / std::max(0.3, std::abs(speed)));
-  if (!rollout_ok(trial, c, path, local_cones, speed, steer).ok) return out;
-  out.path_local = path;
-  out.rollout_ok = true;
-  out.obstacle_active = !local_cones.empty();
-  out.speed_cap = std::min(previous_cap_, speed_cap(available, speed, c, deceleration));
-  return out;
-}
-
-PlanResult BoundaryReturn::plan(BoundaryReturnResult & observation, AvoidancePlanner & solver,
-                                const LaneObservation & lane, const Line & cones, const Pose2 & pose,
-                                double speed, double steer, const PlannerParams & p, const ControlParams & c,
-                                double deceleration) {
-  if (observation.uncertain) return retain(cones, pose, lane.capture_time, speed, steer, p, c, deceleration);
+std::optional<PlanResult> BoundaryReturn::plan(BoundaryReturnResult & observation, const Line & cones,
+                                             const Pose2 & pose, double speed, double steer,
+                                             const PlannerParams & p, const ControlParams & c,
+                                             double deceleration) const {
+  if (observation.uncertain || !observation.corrected || !observation.corrected->valid) return std::nullopt;
+  const auto & lane = *observation.corrected;
   auto settings = p;
+  settings.forward_extension = 0;
   FrenetFrame road;
   double horizon = p.s_max;
-  if (observation.corrected) settings.forward_extension = 0;
   if (observation.returning) {
     road = frenet_frame(extend_backward(lane.center, 0.55));
     horizon = std::min(p.s_max, road.arc.back() - project_sl({0, 0}, road).x);
     if (horizon < 0.45) {
       observation.decision = "short";
-      return retain(cones, pose, lane.capture_time, speed, steer, p, c, deceleration);
+      return std::nullopt;
     }
     settings.s_max = horizon;
     settings.allow_free = false;
@@ -327,38 +305,20 @@ PlanResult BoundaryReturn::plan(BoundaryReturnResult & observation, AvoidancePla
     settings.rollout_sec = std::min(p.rollout_sec, horizon / std::max({0.3, speed, c.obstacle_speed}));
   }
 
-  PlanResult out;
+  AvoidancePlanner recovery(settings, c);
+  auto out = recovery.plan(lane, cones, pose, speed, steer);
+  if (observation.returning) observation.decision = "blocked";
+  if (!out.rollout_ok || out.mode == PlanMode::Fallback || out.path_local.size() < 4) return std::nullopt;
+
   if (observation.returning) {
-    AvoidancePlanner recovery(settings, c);
-    out = recovery.plan(lane, cones, pose, speed, steer);
-  } else {
-    solver.set_params(settings, c);
-    out = solver.plan(lane, cones, pose, speed, steer);
-    solver.set_params(p, c);
-    if (observation.corrected && !out.rollout_ok) {
-      return retain(cones, pose, lane.capture_time, speed, steer, p, c, deceleration);
-    }
-  }
-  if (observation.returning) {
-    observation.decision = "blocked";
-    if (!out.rollout_ok || out.mode == PlanMode::Fallback || out.path_local.size() < 4) {
-      return retain(cones, pose, lane.capture_time, speed, steer, p, c, deceleration);
-    }
     const SimPath path(out.path_local, c.geometry_window);
     const double yaw = path.heading(path.length());
     const Pose2 end{out.path_local.back().x, out.path_local.back().y, yaw};
     if (std::abs(outer_offset(end, road, p.wheelbase)) > p.lane_half - p.width / 2) {
-      return retain(cones, pose, lane.capture_time, speed, steer, p, c, deceleration);
+      return std::nullopt;
     }
     out.speed_cap = std::min(out.speed_cap, speed_cap(horizon, speed, c, deceleration));
     observation.decision = "return";
-  }
-  if (out.rollout_ok && out.mode != PlanMode::Fallback && out.path_local.size() >= 4) {
-    previous_world_.clear();
-    previous_world_.reserve(out.path_local.size());
-    for (const auto & point : out.path_local) previous_world_.push_back(to_world(point, pose));
-    previous_cap_ = out.speed_cap;
-    previous_time_ = lane.capture_time;
   }
   return out;
 }

@@ -264,7 +264,6 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     if mode not in ("drive", "detect"):
         raise RuntimeError("mode must be drive or detect")
     tunnel = _bool_arg(context, "tunnel_enabled")
-    adaptive_avoidance = _bool_arg(context, "adaptive_avoidance")
     boundary_return = _bool_arg(context, "boundary_return")
     erpm_source = LaunchConfiguration("erpm_source").perform(context)
     if erpm_source not in ("uart", "can"):
@@ -357,7 +356,6 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     perception = _ros_parameters(os.path.expanduser(LaunchConfiguration("perception_params_file").perform(context)), "camera_driver")
     drive_overrides = {
         "mode": mode,
-        "adaptive_avoidance": adaptive_avoidance,
         "boundary_return": boundary_return,
         # BEV용 가상 확대 배율: auto_drive가 공유 fx·fy를 원본 영상 기준으로 되돌리는 데 씀
         "camera.fixed_view_zoom": float(camera.get("fixed_view_zoom", 1.25)),
@@ -486,7 +484,6 @@ def _setup(context, *, bev_config, line_detactor_config, bev_launch, reset_sessi
     )
     return [LogInfo(msg=(
         "[auto drive] mode=" + mode + " | tunnel=" + str(tunnel).lower() + " | erpm=" + erpm_source +
-        " | adaptive_avoidance=" + str(adaptive_avoidance).lower() +
         " | boundary_return=" + str(boundary_return).lower() +
         " | lane=" + lane_topic + " | web=http://<jetson-ip>:" + LaunchConfiguration("web_port").perform(context) +
         " | drive_yaml=" + LaunchConfiguration("drive_params_file").perform(context) +
@@ -564,8 +561,6 @@ def generate_launch_description():
                               description="camera_driver 깊이·IMU, bev_processor 공유 설정"),
         DeclareLaunchArgument("speed_mps", default_value="inherit",
                               description="최대 속도 m/s (drive.maximum_speed_mps). inherit = YAML 값"),
-        DeclareLaunchArgument("adaptive_avoidance", default_value="false",
-                              description="적응형 회피 실차 실험. true이면 RGB 차선에서 콘 기억과 가변 탐색 거리를 사용"),
         DeclareLaunchArgument("boundary_return", default_value="false",
                               description="RGB 이탈 경계 기억과 원래 차선 복귀 실험 (true/false)"),
         DeclareLaunchArgument("corner_plan", default_value="inherit",

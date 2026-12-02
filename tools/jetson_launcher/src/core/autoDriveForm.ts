@@ -18,7 +18,6 @@ export const AUTO_DRIVE_FIELDS: FormField[] = [
   { key: "traffic_light_enabled", label: "traffic_light_enabled", type: "bool" },
   { key: "speed_mps", label: "speed_mps", type: "number", placeholder: "inherit" },
   { key: "min_speed_mps", label: "min_speed_mps", type: "number", placeholder: "inherit" },
-  { key: "adaptive_avoidance", label: "adaptive_avoidance", type: "bool" },
   { key: "erpm_source", label: "erpm_source", type: "select", options: ["", "uart", "can"] },
 ];
 
