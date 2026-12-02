@@ -14,11 +14,14 @@ interface Tab {
   dead?: boolean;
 }
 
+/** 탭: 웹 GUI(준비되면 맨 앞에 생김) + 터미널들 */
 const tabs: Tab[] = [];
-let active = "web";
+let active = "";
 let webUrl: string | null = null;
 let webHidden = false;
 let seq = 0;
+const WEB = "web";
+const empty = h("div", { class: "pane web" }, "터미널이 없습니다. + 를 눌러 새 셸을 여세요.");
 
 function termTheme() {
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
@@ -26,9 +29,7 @@ function termTheme() {
 }
 
 export function initTabs() {
-  const web: Tab = { key: "web", title: "웹 GUI", kind: "web", pane: h("div", { class: "pane web" }, "자동 주행 웹 GUI 대기 중 (실행하면 자동으로 열립니다)") };
-  tabs.push(web);
-  $("panes").append(web.pane);
+  $("panes").append(empty);
   new ResizeObserver(() => layout()).observe($("panes"));
   window.addEventListener("resize", () => layout());
   jl().term.onData((id, d) => tabs.find((t) => t.termId === id)?.term?.write(d));
@@ -40,10 +41,9 @@ export function initTabs() {
   });
   jl().onWebUrl((url) => {
     webUrl = url;
-    const web = tabs[0];
-    web.pane.textContent = url ? "" : "자동 주행 웹 GUI 대기 중 (실행하면 자동으로 열립니다)";
-    if (url) select("web");
-    else layout();
+    // 준비되면 웹 GUI 탭을 열고, 실행이 끝나면 탭을 없앤다
+    if (url) openWebTab();
+    else closeTab(WEB);
   });
   render();
 }
@@ -56,6 +56,22 @@ export function setWebHidden(hidden: boolean) {
 export function select(key: string) {
   active = key;
   render();
+}
+
+/** 웹 GUI 탭을 열거나(닫았던 경우 다시) 앞으로 가져온다 */
+export function openWebTab() {
+  if (!webUrl) return;
+  if (!tabs.some((t) => t.key === WEB)) {
+    const pane = h("div", { class: "pane web" });
+    $("panes").append(pane);
+    tabs.unshift({ key: WEB, title: "웹 GUI", kind: "web", pane });
+  }
+  select(WEB);
+}
+
+/** 접속하면 기본 셸 하나를 연다 (이미 있으면 그대로) */
+export function ensureDefaultTerminal() {
+  if (!tabs.some((t) => t.kind === "term")) openTerminal().catch((e) => alertBox("터미널", String(e)));
 }
 
 export async function openTerminal(attach?: string) {
@@ -112,13 +128,13 @@ export function closeAllTerminals() {
 
 function closeTab(key: string) {
   const i = tabs.findIndex((t) => t.key === key);
-  if (i <= 0) return;
+  if (i < 0) return;
   const t = tabs[i];
   if (t.termId && !t.dead) jl().term.close(t.termId);
   t.term?.dispose();
   t.pane.remove();
   tabs.splice(i, 1);
-  if (active === key) active = tabs[Math.max(0, i - 1)].key;
+  if (active === key) active = tabs[Math.max(0, i - 1)]?.key ?? "";
   render();
 }
 
@@ -128,11 +144,14 @@ function render() {
     ...tabs.map((t) =>
       h("span", { class: `tab${t.key === active ? " on" : ""}`, role: "tab", onclick: () => select(t.key) },
         t.kind === "term" ? "▸ " + t.title : t.title,
-        t.kind === "term" ? h("button", { class: "x ghost", title: "탭 닫기", "aria-label": "탭 닫기", onclick: (e: Event) => { e.stopPropagation(); closeTab(t.key); } }, "×") : null),
+        h("button", { class: "x ghost", title: "탭 닫기", "aria-label": "탭 닫기", onclick: (e: Event) => { e.stopPropagation(); closeTab(t.key); } }, "×")),
     ),
     h("button", { class: "tab", title: "새 셸", onclick: () => openTerminal().catch((e) => alertBox("터미널", String(e))) }, "+"),
   );
   for (const t of tabs) t.pane.classList.toggle("hidden", t.key !== active);
+  empty.classList.toggle("hidden", tabs.length > 0);
+  // 웹 GUI 탭을 보는 동안은 실행 폼을 접어 화면을 넓게 쓴다
+  $("content").classList.toggle("web-active", active === WEB);
   layout();
 }
 
@@ -145,7 +164,7 @@ function layout() {
       /* 숨겨진 동안은 무시 */
     }
   }
-  const show = t?.kind === "web" && webUrl && !webHidden && !document.getElementById("main")!.classList.contains("hidden");
+  const show = t?.kind === "web" && webUrl && !webHidden && !$("main").classList.contains("hidden");
   if (show) {
     const r = $("panes").getBoundingClientRect();
     jl().web.show({ x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 });

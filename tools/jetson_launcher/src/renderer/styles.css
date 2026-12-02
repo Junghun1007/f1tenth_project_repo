@@ -76,6 +76,7 @@ label > input, label > select, label > div { margin-top: 3px; color: var(--text)
 .tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12px; color: var(--muted); background: transparent; }
 .tab.on { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
 .tab .x { border: none; padding: 0 2px; font-size: 13px; line-height: 1; }
+#content.web-active #startForm { display: none; }
 #panes { flex: 1; min-height: 180px; position: relative; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .pane { position: absolute; inset: 0; }
 .pane.term { background: var(--term-bg); padding: 6px; }

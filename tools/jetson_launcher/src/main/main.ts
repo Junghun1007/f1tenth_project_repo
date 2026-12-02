@@ -105,7 +105,8 @@ ipcMain.on("web:show", (_e, b: Bounds) => {
   webBounds = b;
   if (!win.contentView.children.includes(v)) {
     win.contentView.addChildView(v);
-    if (webUrl) v.webContents.loadURL(webUrl).catch(() => {});
+    // 탭을 오갈 때마다 새로 고치지 않도록, 주소가 바뀐 경우에만 불러온다
+    if (webUrl && v.webContents.getURL() !== webUrl) v.webContents.loadURL(webUrl).catch(() => {});
   }
   v.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
 });

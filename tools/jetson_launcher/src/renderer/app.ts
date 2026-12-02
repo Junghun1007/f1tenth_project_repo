@@ -3,7 +3,7 @@ import { rosCommand, sessionName } from "../core/commands";
 import { canStart } from "../core/conflicts";
 import type { Hardware, Preset, Profile, Reach, StatusSnapshot } from "../core/types";
 import { $, alertBox, confirmBox, elapsed, h, jl, modal, setModalHooks } from "./dom";
-import { closeAllTerminals, initTabs, openTerminal, reattachDead, setWebHidden } from "./tabs";
+import { closeAllTerminals, ensureDefaultTerminal, initTabs, openTerminal, openWebTab, reattachDead, setWebHidden } from "./tabs";
 
 let profiles: Profile[] = [];
 let profile: Profile | null = null;
@@ -123,6 +123,7 @@ function showMain() {
   selectedPreset ||= profile!.presets[0]?.id ?? "";
   renderPresets();
   renderStartForm();
+  ensureDefaultTerminal();
   setWebHidden(false);
 }
 
@@ -149,6 +150,9 @@ function renderStatus() {
   if (!s) return;
   const [sc, st] = sshLabel(s);
   $("tbSsh").replaceChildren(h("span", { class: `dot ${sc}` }), `SSH ${st}`);
+  const tbWeb = $<HTMLButtonElement>("tbWeb");
+  tbWeb.disabled = !s.webReady;
+  tbWeb.title = s.webReady ? "자율 주행 웹 GUI를 탭으로 엽니다" : "자율 주행을 실행하면 열 수 있습니다";
   const r = s.remote;
   const ts = tailscaleLocal(s.tailscale.state);
   const reach = reachLabel(s.reach);
@@ -180,6 +184,7 @@ function renderStatus() {
             h("div", { class: "muted meta" }, [x.hardware.join(" · ") || "하드웨어 없음", elapsed(x.created)].filter(Boolean).join(" · ")),
             h("div", { class: "row-inline" },
               h("button", { class: "sm", onclick: () => openTerminal(x.name) }, "세션 보기"),
+              isAuto ? h("button", { class: "sm", disabled: !s.webReady, onclick: () => openWebTab() }, "웹 GUI") : null,
               h("button", { class: "sm danger", onclick: () => stopSession(x.name) }, "종료")));
         })
       : [h("div", { class: "muted small" }, "없음")]),
@@ -410,6 +415,7 @@ async function init() {
     fillLogin(profiles[0]);
   });
   $("tbDisconnect").addEventListener("click", disconnect);
+  $("tbWeb").addEventListener("click", () => openWebTab());
   $("lgQuit").addEventListener("click", () => jl().quit());
   $("nxOff").addEventListener("click", () => setNomachine(false));
   $("nxOn").addEventListener("click", () => setNomachine(true));
