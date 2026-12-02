@@ -222,6 +222,8 @@ private:
   LaneDepartureCheck lane_departure_;
   CornerPlanResult corner_plan_last_;   // 마지막 코너 경로 계획 진단값 (경로는 비움)
   std::optional<Pose2> accepted_lane_pose_;
+  // 경계 복귀가 고친 차선(계획에 넘긴 차선)과 그 촬영 자세. 화면에는 검출기 원본 대신 이걸 그린다
+  std::optional<std::pair<LaneObservation, Pose2>> shown_lane_;
   PlanResult plan_;
   Pose2 plan_pose_;
   std::vector<Vec2> control_path_;

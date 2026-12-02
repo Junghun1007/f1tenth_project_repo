@@ -2,6 +2,7 @@
 #include "auto_control/drive/core/boundary_return.hpp"
 #include "auto_control/drive/core/cone_memory.hpp"
 
+#include <cmath>
 #include <string_view>
 
 using namespace auto_control::drive;
@@ -126,4 +127,57 @@ TEST(crossing_mark_is_not_taken_for_an_edge) {
   CHECK(edge.corrected && edge.corrected->right.size() >= 3 && edge.corrected->left.empty());
   const auto mark = tracker.observe(lane_at(true), outside, {}, true, p);
   CHECK(!mark.corrected || mark.corrected->right.empty());
+}
+
+// Braking along the guide, the car can leave the lane more than a second after both edges were last seen.
+// The road kept from the edge in view still tells which side it left on.
+TEST(slow_exit_is_seen_on_the_remembered_road) {
+  for (const int side : {1, -1}) {
+    const Pose2 centered{};
+    const PlannerParams p;
+    BoundaryReturn tracker;
+    tracker.observe(observation(1.0, centered, true, true), centered, {}, false, p);
+    tracker.observe(observation(1.08, centered, true, true), centered, {}, true, p);
+    BoundaryReturnResult result;
+    for (int i = 0; i <= 14; ++i) {
+      const double t = 1.2 + 0.1 * i;
+      const Pose2 pose{0.0, side * 0.24 * i / 14.0, 0.0};
+      result = tracker.observe(observation(t, pose, side > 0, side < 0), pose, {}, true, p);
+    }
+    CHECK(result.side == side);
+  }
+}
+
+// A short piece of the departure edge has too little length for its own heading:
+// the remembered road gives the direction and the piece only its lateral position.
+TEST(short_edge_keeps_the_remembered_direction) {
+  for (const int side : {1, -1}) {
+    const Pose2 centered{}, outside{0.12, side * 0.24, 0.0};
+    const PlannerParams p;
+    BoundaryReturn tracker;
+    tracker.observe(observation(1.0, centered, true, true), centered, {}, false, p);
+    tracker.observe(observation(1.08, centered, true, true), centered, {}, true, p);
+    tracker.observe(observation(1.16, outside, side > 0, side < 0, true), outside, {}, true, p);
+    // 0.2 m of the edge, turned 15 degrees by detection noise, labelled from the car's view.
+    auto lane = observation(1.24, outside, side > 0, side < 0, true);
+    auto & edge = side > 0 ? lane.right : lane.left;
+    std::vector<Vec2> piece;
+    const double turn = 15.0 * M_PI / 180.0 * side;
+    for (const auto & q : edge) {
+      if (q.x < 0.3 || q.x > 0.5) continue;
+      const double dx = q.x - 0.3;
+      piece.push_back({0.3 + dx * std::cos(turn), q.y + dx * std::sin(turn)});
+    }
+    edge = piece;
+    const auto result = tracker.observe(lane, outside, {}, true, p);
+    CHECK(result.side == side && result.corrected && result.corrected->valid);
+    // The original centre, 0.24 m to the road side of the car, also 1.5 m ahead.
+    double y = 1e9;
+    double best = 1e9;
+    for (const auto & q : result.corrected->center) {
+      if (std::abs(q.x - 1.5) < best) { best = std::abs(q.x - 1.5); y = q.y; }
+    }
+    CHECK(best < 0.1);
+    CHECK_NEAR(y, -side * 0.24, 0.06);
+  }
 }

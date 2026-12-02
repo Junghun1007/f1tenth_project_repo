@@ -63,11 +63,11 @@
     memory.gate_lateral: 0.06           # 옆 방향 게이트 (m)
     memory.merge_distance: 0.10         # 병합 거리 (m)
     memory.confirm_hits: 3.0            # 확정 관측 횟수
-    memory.miss_delete: 4.0             # 놓침 삭제 횟수
+    memory.miss_delete: 3.0             # 놓침 삭제 횟수
     memory.delete_behind: 0.10          # 뒤 삭제 거리 (m)
     memory.ghost_timeout_sec: 2.0           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
     memory.mode: 0                      # 기억 방식 (0=월드, 1=차선 기준 단기, 2=보이는 콘+화면 밖 고정, 3=기억 없음)
-    memory.lane_confirm_hits: 4         # [차선 기준] 사용 전 관측 횟수
+    memory.lane_confirm_hits: 3         # [차선 기준] 사용 전 관측 횟수
     memory.lane_miss_delete: 3          # [차선 기준] 보이는 구간에서 안 보이면 삭제
     memory.lane_match_radius: 0.12      # [차선 기준] 같은 콘 판정 거리 (m)
     memory.lane_visible_s_min: 0.45     # [차선 기준] 이보다 가까우면 카메라 사각지대 → 지날 때까지 유지 (m)
@@ -117,6 +117,7 @@
     drive.heading_lookahead_m: 0.08     # heading lookahead (m)
     drive.steering_current_weight: 0.5  # 조향 필터 현재 비중
     drive.steering_rate_deg_s: 260      # 조향 변화율 한계 (°/s)
+    drive.servo_offset: 0.0             # 서보 오프셋: 자동 주행 서보 출력에 더함 (+ = servo_left 쪽, 직진 보정)
     # RGB 차선
     lane.check_mode: 0.0               # 0=추가 검사 끔, 1=기존 검사, 2=회피 방향별 차선 복귀
     lane.model: 2.0                    # RGB·IR 공통: 0=기존, 1=v5(+IR 기존), 2=통합 C3 INT8, 3=통합 C3 FP32 · 웹에서 바로 교체

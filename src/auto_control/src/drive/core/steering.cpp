@@ -1,6 +1,7 @@
 // Copied from src/cone_drive_test/src/core/steering.cpp (1113ML) — auto_control로 옮김
 #include "auto_control/drive/core/steering.hpp"
 #include "auto_control/drive/copied/control_core.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace auto_control::drive {
@@ -24,7 +25,8 @@ double SteeringFilter::update(double raw, double dt, double heading_error, doubl
 }
 
 double SteeringFilter::servo(double angle) const {
-  return steering_angle_to_servo(angle, p_.max_steer_rad, p_.servo_left, p_.servo_center, p_.servo_right, p_.inverted);
+  const double servo = steering_angle_to_servo(angle, p_.max_steer_rad, p_.servo_left, p_.servo_center, p_.servo_right, p_.inverted);
+  return std::clamp(servo + p_.servo_offset, 0.0, 1.0);
 }
 
 }  // namespace auto_control::drive

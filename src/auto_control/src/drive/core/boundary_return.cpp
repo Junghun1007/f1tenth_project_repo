@@ -15,6 +15,12 @@ constexpr std::size_t kEdgeSnapshots = 5;
 // reference for the direction of the original lane.
 constexpr double kRoadMemorySec = 3.0;
 constexpr double kSideGate = 0.13;
+// A shorter edge has too little length for its own heading: the remembered road gives the direction
+// and the edge only its lateral position.
+constexpr double kShortEdge = 0.35;
+// The same for an edge seen only far ahead: its first heading would be continued back to the car.
+constexpr double kFarEdge = 0.8;
+constexpr double kAnchorGate = 0.20;
 
 bool finite(const Vec2 & p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
@@ -139,6 +145,29 @@ int memory_side(const FrenetFrame & fragment, const FrenetFrame & road, double h
   return 0;
 }
 
+// The remembered road centre, moved sideways onto an edge too short (or too far ahead) for its own heading.
+// Empty when they disagree.
+Line anchored_center(const Fragment & edge, const FrenetFrame & road, double half_width) {
+  if (road.arc.size() < 2 || !edge.side) return {};
+  double shift = 0;
+  int count = 0;
+  for (const auto & point : edge.frame.center) {
+    const auto q = project_sl(point, road);
+    if (q.x < road.arc.front() - 0.3 || q.x > road.arc.back() + 1.0) continue;
+    shift += q.y - edge.side * half_width;
+    ++count;
+  }
+  if (count < 3) return {};
+  shift /= count;
+  if (std::abs(shift) > kAnchorGate) return {};
+  Line center;
+  center.reserve(road.center.size());
+  for (std::size_t i = 0; i < road.center.size(); ++i) {
+    center.push_back({road.center[i].x + shift * road.norm[i].x, road.center[i].y + shift * road.norm[i].y});
+  }
+  return center;
+}
+
 // Extend a local centre line in its own direction until it reaches `ahead` past the front axle.
 Line extend_ahead(const Line & center, double ahead, double max_curvature) {
   if (center.size() < 3) return center;
@@ -166,9 +195,16 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     while (!history.empty() && now - history.front().time > kEdgeMemorySec) history.pop_front();
   }
 
-  if (!departure_ && avoiding && !original_road_.arc.empty() && now - road_time_ <= kEdgeMemorySec) {
-    const double offset = outer_offset(pose, original_road_, p.wheelbase);
-    if (std::abs(offset) >= clearance + 0.018) departure_ = offset > 0 ? 1 : -1;
+  const bool memory_fresh = memory_road_.arc.size() >= 2 && now - memory_time_ <= kRoadMemorySec;
+  if (!departure_ && avoiding) {
+    // The paired road expires quickly. On a slow exit (braking along the guide) the car can leave the lane
+    // after that, so the road kept from the edge seen last also tells which side it left on.
+    const bool paired_fresh = !original_road_.arc.empty() && now - road_time_ <= kEdgeMemorySec;
+    const FrenetFrame * road = paired_fresh ? &original_road_ : memory_fresh ? &memory_road_ : nullptr;
+    if (road && (paired_fresh || project_sl({pose.x, pose.y}, *road).x <= road->arc.back() + 0.5)) {
+      const double offset = outer_offset(pose, *road, p.wheelbase);
+      if (std::abs(offset) >= clearance + 0.018) departure_ = offset > 0 ? 1 : -1;
+    }
   }
   out.side = departure_;
 
@@ -177,7 +213,6 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
   collect(observed, lane.right, pose, -1);
   const bool preserving = avoiding || departure_ != 0;
   const bool have_memory = !edges_[0].empty() || !edges_[1].empty() || departure_ != 0;
-  const bool memory_fresh = memory_road_.arc.size() >= 2 && now - memory_time_ <= kRoadMemorySec;
   const double max_curvature = 0.5 * std::tan(p.max_steer_rad) / std::max(0.05, p.wheelbase);
   const double ahead = p.s_max + 0.2;
   // No usable edge in view: return along the remembered road, continued in its own direction.
@@ -291,10 +326,24 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     }
   }
 
-  const Fragment & reference = !right || (left && left->frame.arc.back() >= right->frame.arc.back()) ? *left : *right;
+  // The reference edge is the longer one, less what it is missing next to the car: a centre line that starts
+  // far ahead is continued back to the car along its first heading.
+  const auto start = [&](const Fragment * edge) {
+    return std::min(to_local(edge->frame.center.front(), pose).x, to_local(edge->frame.center.back(), pose).x);
+  };
+  const auto reach = [&](const Fragment * edge) { return edge->frame.arc.back() - std::max(0.0, start(edge) - 0.35); };
+  const Fragment & reference = !right || (left && reach(left) >= reach(right)) ? *left : *right;
   auto center_world = offset_center(reference, p.lane_half);
+  bool anchored = false;
+  if (preserving && (reference.frame.arc.back() < kShortEdge || start(&reference) > kFarEdge) && memory_fresh) {
+    auto center = anchored_center(reference, memory_road_, p.lane_half);
+    if (!center.empty()) {
+      center_world = std::move(center);
+      anchored = true;
+    }
+  }
   const auto road = frenet_frame(extend_backward(center_world, 0.55));
-  if (!reference.from_memory && reference.frame.arc.back() >= 0.25) {
+  if (!reference.from_memory && !anchored && reference.frame.arc.back() >= 0.25) {
     memory_road_ = road;
     memory_time_ = now;
   }
@@ -327,7 +376,7 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     // A clipped edge leaves a short centre line. Continue it rather than planning a path too short to follow.
     fixed.center = extend_ahead(fixed.center, ahead, max_curvature);
     fixed.path = extend_ahead(fixed.path, ahead, max_curvature);
-    fixed.valid = fixed.path.size() >= 4 && (!rebuild || reference.frame.arc.back() >= 0.14);
+    fixed.valid = fixed.path.size() >= 4 && (!rebuild || anchored || reference.frame.arc.back() >= 0.14);
     out.uncertain = !fixed.valid;
     out.corrected = std::move(fixed);
     for (const auto & fragment : observed) {

@@ -44,3 +44,6 @@ target_link_libraries(fit_planner cdt_core Threads::Threads)
 # 주행 녹화로 경계 복귀·회피 계획 다시 돌리기 (도구, 테스트 아님): build/.../boundary_replay <녹화 폴더> [출력.csv]
 add_executable(boundary_replay ${PKG}/tools/boundary_replay.cpp)
 target_link_libraries(boundary_replay cdt_core Threads::Threads)
+# 유도 경로(콘 통로) 폐루프 시뮬레이션 (도구, 테스트 아님): build/.../boundary_sim <params.yaml 폴더> side offset ramp hold start curvature gap seed
+add_executable(boundary_sim ${PKG}/tools/boundary_sim.cpp)
+target_link_libraries(boundary_sim cdt_core Threads::Threads)

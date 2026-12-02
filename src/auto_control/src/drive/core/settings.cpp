@@ -151,11 +151,11 @@ void register_params(ParamRegistry & r) {
   o("콘 기억", "memory.gate_lateral", "옆 방향 게이트", "m", 0.01, 0.3, 0.06);
   o("콘 기억", "memory.merge_distance", "병합 거리", "m", 0.01, 0.3, 0.10);
   o("콘 기억", "memory.confirm_hits", "확정 관측 횟수", "", 1, 20, 3);
-  o("콘 기억", "memory.miss_delete", "놓침 삭제 횟수", "", 1, 50, 4);
+  o("콘 기억", "memory.miss_delete", "놓침 삭제 횟수", "", 1, 50, 3);
   o("콘 기억", "memory.delete_behind", "뒤 삭제 거리", "m", 0, 1, 0.10);
   o("콘 기억", "memory.ghost_timeout_sec", "유령 기억 정리: 이 시간 동안 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)", "s", 0, 10, 2.0);
   o("콘 기억", "memory.mode", "기억 방식 (0=월드, 1=차선 기준 단기, 2=보이는 콘+화면 밖 고정, 3=기억 없음)", "", 0, 3, 0);
-  o("콘 기억", "memory.lane_confirm_hits", "[차선 기준] 사용 전 관측 횟수", "", 1, 10, 4);
+  o("콘 기억", "memory.lane_confirm_hits", "[차선 기준] 사용 전 관측 횟수", "", 1, 10, 3);
   o("콘 기억", "memory.lane_miss_delete", "[차선 기준] 보이는 구간 놓침 삭제", "", 1, 20, 3);
   o("콘 기억", "memory.lane_match_radius", "[차선 기준] 같은 콘 판정 거리", "m", 0.02, 0.4, 0.12);
   o("콘 기억", "memory.lane_visible_s_min", "[차선 기준] 사각지대 경계 (앞차축 앞)", "m", 0.1, 1.5, 0.45);
@@ -203,6 +203,7 @@ void register_params(ParamRegistry & r) {
   d("조향 (Stanley)", "drive.heading_lookahead_m", "heading lookahead", "m", 0, 0.5, 0.08);
   d("조향 (Stanley)", "drive.steering_current_weight", "조향 필터 현재 비중", "", 0.05, 1, 0.5);
   d("조향 (Stanley)", "drive.steering_rate_deg_s", "조향 변화율 한계", "°/s", 10, 1000, 260);
+  d("조향 (Stanley)", "drive.servo_offset", "서보 오프셋 (자동 주행 서보 출력에 더함, + = servo_left 쪽)", "", -0.2, 0.2, 0.0);
   r.add({"lane.check_mode", "lane", "공통", "차선 검사 모드", "", 0, 2, 1, true,
     {{0, "0 · 추가 검사 끔"}, {1, "1 · 기존 검사"}, {2, "2 · 회피 방향별 차선 복귀"}}});
   // RGB·IR 검출기 모델을 한 번에 고른다. 실행 중 교체: 각 검출기가 뒤에서 새 엔진을 만든 뒤 바꾼다 (재시작 없음).
@@ -364,6 +365,7 @@ Settings settings_from(const ParamRegistry & r) {
   s.heading_lookahead_m = g("drive.heading_lookahead_m");
   s.steering_current_weight = g("drive.steering_current_weight");
   s.steering_rate_rad_s = g("drive.steering_rate_deg_s") * 3.14159265358979323846 / 180.0;
+  s.servo_offset = g("drive.servo_offset");
   auto & c = s.control;
   c.stanley_gain = s.stanley_gain;
   c.softening_speed = s.stanley_softening;

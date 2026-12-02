@@ -5,6 +5,7 @@
 // frames.csv의 차선·자세·기억 콘으로 ControlLoop::on_lane과 같은 순서(경계 관측 → 복귀 계획 → 기본 계획)를 실행하고
 // 프레임마다 판정, 계획에 넘긴 차선(좌우), 최종 경로, 그 경로가 제어 경로로 쓸 수 있는지(build_ordered_path)를 적는다.
 // 파라미터는 녹화 폴더의 params.yaml (녹화 당시 값).
+// 환경 변수: REPLAY_OLD = 고친 차선·경로 유지 끔, REPLAY_CONE_SHIFT="dx dy" = 기억 콘을 월드 좌표에서 옮김
 #include <cmath>
 #include <iomanip>
 #include <cstdio>
@@ -99,6 +100,9 @@ int main(int argc, char ** argv) {
   std::map<std::string, std::size_t> col;
   for (std::size_t i = 0; i < head.size(); ++i) col[head[i]] = i;
 
+  Vec2 shift{0, 0};
+  if (const char * e = std::getenv("REPLAY_CONE_SHIFT")) std::sscanf(e, "%lf %lf", &shift.x, &shift.y);
+
   PlanResult plan;
   Pose2 plan_pose;
   LaneObservation lane_;
@@ -120,7 +124,8 @@ int main(int argc, char ** argv) {
     lane.valid = lane.path.size() >= 2;
     const Pose2 pose{std::stod(c[col["pose_x"]]), std::stod(c[col["pose_y"]]), std::stod(c[col["pose_yaw"]])};
     const double speed = std::stod(c[col["speed"]]);
-    const auto cones = parse_pts(c[col["cones"]]);
+    auto cones = parse_pts(c[col["cones"]]);
+    for (auto & q : cones) { q.x += shift.x; q.y += shift.y; }
     const std::string state = c[col["state"]];
     if (state != "DRIVING") {
       boundary.reset();

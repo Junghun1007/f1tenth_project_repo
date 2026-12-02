@@ -79,6 +79,7 @@ void ControlLoop::apply_settings(const Settings & s) {
   auto sp = rc_.steering;
   sp.steering_current_weight = s.steering_current_weight;
   sp.rate_limit_rad_s = s.steering_rate_rad_s;
+  sp.servo_offset = s.servo_offset;
   steer_.set_params(sp);
   sm_.set_link_loss_stop_sec(s.link_loss_stop_sec);
   auto lead = s.lead;
@@ -301,6 +302,7 @@ void ControlLoop::clear_lane_path() {
   lane_ = {};
   boundary_return_.reset();
   accepted_lane_pose_.reset();
+  shown_lane_.reset();
   lane_departure_ = {};
   planner_.reset();
   plan_ = {};
@@ -500,6 +502,8 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     plan_ = planner_.plan(use_corrected ? *boundary.corrected : lane_, cones, use_corrected ? *boundary_pose : pose_lane,
                           speed_, steer_.angle(), pin, commit ? &blind : nullptr);
     plan_pose_ = use_corrected ? *boundary_pose : pose_lane;
+    if (use_corrected) shown_lane_.emplace(*boundary.corrected, *boundary_pose);
+    else shown_lane_.reset();
     double plan_time = use_corrected ? lane.capture_time : lane_.capture_time;
     if (use_corrected) last_lane_t_ = now;
     double compute_ms = plan_.compute_ms;
@@ -763,9 +767,21 @@ TelemetryFrame ControlLoop::telemetry(bool full, double now) const {
     }
     return points;
   };
-  f.lane_left = display_lane(lane_.left);
-  f.lane_right = display_lane(lane_.right);
-  f.lane_path = display_lane(lane_.path);
+  if (shown_lane_) {   // 차선 방향을 고친 프레임: 계획이 실제로 쓴 차선 (검출기 원본 라벨은 바뀌어 보일 수 있다)
+    const auto moved = [&](const std::vector<Vec2> & points) {
+      std::vector<Vec2> out;
+      out.reserve(points.size());
+      for (const auto & q : points) out.push_back(to_local(to_world(q, shown_lane_->second), p));
+      return out;
+    };
+    f.lane_left = moved(shown_lane_->first.left);
+    f.lane_right = moved(shown_lane_->first.right);
+    f.lane_path = moved(shown_lane_->first.path);
+  } else {
+    f.lane_left = display_lane(lane_.left);
+    f.lane_right = display_lane(lane_.right);
+    f.lane_path = display_lane(lane_.path);
+  }
   if (lane_.valid) f.lane_age_s = std::max(0.0, now - last_lane_t_);   // 차선을 놓쳐도 직전 차선을 유지하므로 화면에 경과 시간을 알림
   f.plan_path = plan_.mode == PlanMode::Center ? std::vector<Vec2>{} : control_path_;
   f.plan_mode = plan_mode_name(plan_.mode);
