@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import os
+
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -18,6 +21,34 @@ from manual_control.duty_command_profile import (
     DutyProfileConfig,
     GearRequestResult,
 )
+
+
+SERVO_OFFSET_FILE = "~/auto_control_data/servo_offset.txt"
+
+
+def read_servo_offset(path: str) -> float:
+    """수동·자동 공통 서보 오프셋 (auto_drive 파라미터 창 drive.servo_offset이 저장). 없으면 0."""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f:
+            value = float(f.read().strip())
+    except (OSError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) and abs(value) <= 0.2 else 0.0
+
+
+class _OffsetServoPublisher:
+    """서보 위치를 내보내기 직전에 공통 오프셋을 더한다 (수동·자동·중립 모두 같은 값)."""
+
+    def __init__(self, node: "ActuatorCommanderNode", publisher) -> None:
+        self._node = node
+        self._publisher = publisher
+
+    def publish(self, msg: Float32) -> None:
+        node = self._node
+        low = min(node.servo_left, node.servo_right)
+        high = max(node.servo_left, node.servo_right)
+        value = min(max(float(msg.data) + node.servo_offset, low), high)
+        self._publisher.publish(Float32(data=value))
 
 
 class ActuatorCommanderNode(Node):
@@ -57,6 +88,8 @@ class ActuatorCommanderNode(Node):
         self.declare_parameter("servo_left", 1.0)
         self.declare_parameter("servo_center", 0.46)
         self.declare_parameter("servo_right", 0.0)
+        self.declare_parameter("servo_offset_topic", "/servo_offset")
+        self.declare_parameter("servo_offset_file", SERVO_OFFSET_FILE)
         self.declare_parameter("pedal_deadzone", 0.01)
         self.declare_parameter("steering_deadzone", 0.04)
 
@@ -192,11 +225,21 @@ class ActuatorCommanderNode(Node):
             brake_current_topic,
             latest_command_qos,
         )
-        self.servo_pub = self.create_publisher(
+        self.servo_offset = read_servo_offset(str(self.get_parameter("servo_offset_file").value))
+        self.servo_pub = _OffsetServoPublisher(self, self.create_publisher(
             Float32,
             servo_topic,
             latest_command_qos,
+        ))
+        # auto_drive 파라미터 창에서 바꾸면 바로 반영 (auto_drive가 파일에도 저장하므로 수동 주행 launch도 같은 값)
+        self.servo_offset_sub = self.create_subscription(
+            Float32,
+            str(self.get_parameter("servo_offset_topic").value),
+            self._on_servo_offset,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
+        self.get_logger().info(f"servo offset {self.servo_offset:+.3f}")
         self.current_brake_current_pub = self.create_publisher(
             Float32,
             current_brake_current_topic,
@@ -469,6 +512,14 @@ class ActuatorCommanderNode(Node):
         self.current_brake_current_pub.publish(Float32(data=0.0))
         self.servo_pub.publish(Float32(data=self.servo_center))
         self._publish_gear_state()
+
+    def _on_servo_offset(self, msg: Float32) -> None:
+        value = float(msg.data)
+        if not math.isfinite(value) or abs(value) > 0.2:
+            return
+        if value != self.servo_offset:
+            self.get_logger().info(f"servo offset {self.servo_offset:+.3f} -> {value:+.3f}")
+        self.servo_offset = value
 
     def _steering_to_servo(self, steering: float) -> float:
         steering = self._clamp(steering, -1.0, 1.0)

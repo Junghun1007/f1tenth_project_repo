@@ -203,7 +203,7 @@ void register_params(ParamRegistry & r) {
   d("조향 (Stanley)", "drive.heading_lookahead_m", "heading lookahead", "m", 0, 0.5, 0.08);
   d("조향 (Stanley)", "drive.steering_current_weight", "조향 필터 현재 비중", "", 0.05, 1, 0.5);
   d("조향 (Stanley)", "drive.steering_rate_deg_s", "조향 변화율 한계", "°/s", 10, 1000, 260);
-  d("조향 (Stanley)", "drive.servo_offset", "서보 오프셋 (자동 주행 서보 출력에 더함, + = servo_left 쪽)", "", -0.2, 0.2, 0.0);
+  d("조향 (Stanley)", "drive.servo_offset", "서보 오프셋 (수동·자동 공통, 최종 서보 출력에 더함, + = servo_left 쪽)", "", -0.2, 0.2, 0.0);
   r.add({"lane.check_mode", "lane", "공통", "차선 검사 모드", "", 0, 2, 1, true,
     {{0, "0 · 추가 검사 끔"}, {1, "1 · 기존 검사"}, {2, "2 · 회피 방향별 차선 복귀"}}});
   // RGB·IR 검출기 모델을 한 번에 고른다. 실행 중 교체: 각 검출기가 뒤에서 새 엔진을 만든 뒤 바꾼다 (재시작 없음).
@@ -365,7 +365,6 @@ Settings settings_from(const ParamRegistry & r) {
   s.heading_lookahead_m = g("drive.heading_lookahead_m");
   s.steering_current_weight = g("drive.steering_current_weight");
   s.steering_rate_rad_s = g("drive.steering_rate_deg_s") * 3.14159265358979323846 / 180.0;
-  s.servo_offset = g("drive.servo_offset");
   auto & c = s.control;
   c.stanley_gain = s.stanley_gain;
   c.softening_speed = s.stanley_softening;

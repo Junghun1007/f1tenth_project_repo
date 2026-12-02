@@ -1,6 +1,5 @@
 #include "check.hpp"
 #include "auto_control/drive/copied/control_core.hpp"
-#include "auto_control/drive/core/steering.hpp"
 #include "auto_control/drive/core/types.hpp"
 #include <cmath>
 
@@ -43,15 +42,4 @@ TEST(erpm_zero_is_zero_speed) {
 TEST(types_now_sec_monotonic) {
   const double a = now_sec(), b = now_sec();
   CHECK(b >= a);
-}
-
-TEST(servo_offset_shifts_and_clamps_output) {
-  SteeringParams p;
-  p.servo_offset = 0.03;
-  SteeringFilter f(p);
-  CHECK_NEAR(f.servo(0.0), 0.53, 1e-9);
-  CHECK_NEAR(f.servo(-p.max_steer_rad), 1.0, 1e-9);   // inverted: 오른쪽 끝 1.0 + 0.03 → 1.0으로 자름
-  p.servo_offset = -0.05;
-  f.set_params(p);
-  CHECK_NEAR(f.servo(0.0), 0.45, 1e-9);
 }
