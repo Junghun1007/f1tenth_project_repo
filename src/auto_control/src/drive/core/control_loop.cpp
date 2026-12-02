@@ -468,6 +468,9 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     std::vector<Vec2> blind;
     double blind_end = -1;
     const auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
+    // ③ 콘별 권장 여유용 관측 나이 (기억 방식 0만: 다른 방식은 콘 순서가 기억과 다르다)
+    const auto ages = s_.memory_mode == 0 ? memory_.confirmed_ages(lane_.capture_time) : std::vector<double>{};
+    const auto * cone_ages = ages.size() == cones.size() && !ages.empty() ? &ages : nullptr;
     if (commit) lock_.refresh(blind_end);
     const auto * pin = commit ? lock_.pin() : nullptr;
     if (recording) rec_cones_ = cones;
@@ -490,7 +493,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
       stats_.record("boundary_return", return_start, now_sec());
       const double deceleration = s_.lon.mode == 2 ? s_.lon.duty_only.planning_deceleration_mps2 : s_.planning_decel;
       corrected_plan = boundary_return_.plan(boundary, cones, *boundary_pose, speed_, steer_.angle(),
-                                             params, s_.control, deceleration);
+                                             params, s_.control, deceleration, cone_ages);
     }
 
     // Keep a same-frame baseline with its own path history, including if recovery is rejected.
@@ -500,7 +503,7 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     const PlanResult previous_plan = plan_;
     const Pose2 previous_pose = plan_pose_;
     plan_ = planner_.plan(use_corrected ? *boundary.corrected : lane_, cones, use_corrected ? *boundary_pose : pose_lane,
-                          speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+                          speed_, steer_.angle(), pin, commit ? &blind : nullptr, cone_ages);
     plan_pose_ = use_corrected ? *boundary_pose : pose_lane;
     if (use_corrected) shown_lane_.emplace(*boundary.corrected, *boundary_pose);
     else shown_lane_.reset();

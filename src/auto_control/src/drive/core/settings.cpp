@@ -167,7 +167,10 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.relaxed_hard_clearance", "② 차선 안·여유 축소 최소 여유 (차선 밖으로 나가기 전 마지막 단계)", "m", 0, 0.2, 0.005);
   o("회피 계획", "plan.relaxed_soft_clearance", "② 차선 안·여유 축소 권장 여유", "m", 0, 0.3, 0.05);
   o("회피 계획", "plan.free_hard_clearance", "③ 차선 밖 최소 여유", "m", 0, 0.2, 0.02);
-  o("회피 계획", "plan.free_soft_clearance", "③ 차선 밖 권장 여유 (바깥 콘에 붙어 돌도록 0.08→0.05)", "m", 0, 0.3, 0.05);
+  o("회피 계획", "plan.free_soft_clearance", "③ 차선 밖 권장 여유: 방금 보인 콘 (바깥 콘에 붙어 돌도록 0.08→0.05)", "m", 0, 0.3, 0.05);
+  o("회피 계획", "plan.age_clearance", "③ 콘별 나이 여유 (시험, 0=끔 1=켬): 시야 밖 기억 콘은 여유를 더 두고 보이는 콘에는 붙음", "", 0, 1, 0.0);
+  o("회피 계획", "plan.free_soft_clearance_memory", "③ 콘별 나이 여유 켰을 때: 오래 안 보인 기억 콘 (시야 밖) 권장 여유", "m", 0, 0.3, 0.12);
+  o("회피 계획", "plan.clearance_age_sec", "③ 콘별 여유: 이 시간 동안 안 보이면 기억 콘 여유를 다 씀 (사이는 선형)", "s", 0.05, 3, 0.5);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
   o("회피 계획", "plan.vehicle_rear_overhang_m", "뒤 차축 → 뒤 범퍼 (실측)", "m", 0, 0.3, 0.12);
@@ -343,6 +346,9 @@ Settings settings_from(const ParamRegistry & r) {
   p.rear_overhang = g("plan.vehicle_rear_overhang_m");
   p.free_hard_clearance = g("plan.free_hard_clearance");
   p.free_soft_clearance = g("plan.free_soft_clearance");
+  p.age_clearance = g("plan.age_clearance") > 0.5;
+  p.free_soft_clearance_memory = g("plan.free_soft_clearance_memory");
+  p.clearance_age_sec = g("plan.clearance_age_sec");
   p.lane_tolerance = g("plan.lane_tolerance");
   p.activation_margin = g("plan.activation_margin_m");
   p.w_obstacle = g("plan.w_obstacle");

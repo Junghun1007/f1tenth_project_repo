@@ -12,9 +12,15 @@ constexpr double kInf = 1e9;
 int arange_count(double start, double stop, double step) { return std::max(0, int(std::ceil((stop - start) / step))); }
 }  // namespace
 
+double free_soft_for_age(const PlannerParams & p, double age) {
+  const double k = p.clearance_age_sec > 0 ? std::clamp(age / p.clearance_age_sec, 0.0, 1.0) : 1.0;
+  return p.free_soft_clearance + (p.free_soft_clearance_memory - p.free_soft_clearance) * k;
+}
+
 std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rear_sl, const std::vector<Vec2> & cones_sl,
                                     double s_end, double margin_extra, bool lane_hard, bool relaxed,
-                                    const DesiredOffset & l_des, const LanePin * pin) {
+                                    const DesiredOffset & l_des, const LanePin * pin,
+                                    const std::vector<double> * cone_soft) {
   const double ds = lane_hard ? p.ds_lane : p.ds, dl = lane_hard ? p.dl_lane : p.dl, l_max = lane_hard ? p.l_max_lane : p.l_max;
   const int ns = arange_count(0.0, s_end + 1e-9, ds);
   if (ns < 4) return std::nullopt;
@@ -30,6 +36,8 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
   else { hard = p.free_hard_clearance; soft = p.free_soft_clearance; }
   hard += margin_extra;
   soft += margin_extra;
+  // 콘별 권장 여유는 ③ 차선 밖 단계에만 (①② 차선 안은 그대로)
+  const bool per_cone = !lane_hard && !relaxed && cone_soft && cone_soft->size() == cones_sl.size();
   // 앞차축 뒤(과거) 경로: 앞차축~뒷차축 직선 외삽
   const double hist_slope = (l0 - rear_sl.y) / std::max(-rear_sl.x, 1e-6);
   const double cur_excess = std::max(0.0, std::max(std::abs(l0), std::abs(rear_sl.y)) + hw - p.lane_half);
@@ -47,9 +55,16 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
   for (int k = 1; k < nl; ++k) if (std::abs(L[k] - l0) < std::abs(L[i0] - l0)) i0 = k;
   cost[i0] = 0.0;
   std::vector<Vec2> sel;
+  std::vector<double> sel_soft;
   for (int i = 1; i < ns; ++i) {
     sel.clear();
-    for (const auto & c : cones_sl) if (c.x >= ss[i] - 0.8 && c.x <= ss[i] + 0.4) sel.push_back(c);
+    sel_soft.clear();
+    for (std::size_t j = 0; j < cones_sl.size(); ++j) {
+      const auto & c = cones_sl[j];
+      if (c.x < ss[i] - 0.8 || c.x > ss[i] + 0.4) continue;
+      sel.push_back(c);
+      sel_soft.push_back(per_cone ? (*cone_soft)[j] + margin_extra : soft);
+    }
     double ld = 0.0;
     if (!l_des.s.empty()) ld = interp(ss[i], l_des.s, l_des.l);
     const bool pin_here = pinned && ss[i] <= pin->end_s;
@@ -89,12 +104,13 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
         double nd = 0.0;
         if (!sel.empty()) {
           double gmin = std::numeric_limits<double>::infinity(), pen = 0.0;
-          for (const auto & c : sel) {
+          for (std::size_t j = 0; j < sel.size(); ++j) {
+            const auto & c = sel[j];
             const double dx = c.x - cx, dy = c.y - cy;
             const double lx = std::abs(cs * dx + sn * dy) - hl, ly = std::abs(-sn * dx + cs * dy) - hw;
             double g = (lx > 0 || ly > 0) ? std::hypot(std::max(lx, 0.0), std::max(ly, 0.0)) : std::max(lx, ly);
             g -= hc;
-            const double e = std::max(0.0, soft - g);
+            const double e = std::max(0.0, sel_soft[j] - g);
             pen += e * e;
             gmin = std::min(gmin, g);
           }

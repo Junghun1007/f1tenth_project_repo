@@ -408,7 +408,7 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
 std::optional<PlanResult> BoundaryReturn::plan(BoundaryReturnResult & observation, const Line & cones,
                                              const Pose2 & pose, double speed, double steer,
                                              const PlannerParams & p, const ControlParams & c,
-                                             double deceleration) const {
+                                             double deceleration, const std::vector<double> * cone_ages) const {
   if (observation.uncertain || !observation.corrected || !observation.corrected->valid) return std::nullopt;
   const auto & lane = *observation.corrected;
   auto settings = p;
@@ -429,7 +429,7 @@ std::optional<PlanResult> BoundaryReturn::plan(BoundaryReturnResult & observatio
   }
 
   AvoidancePlanner recovery(settings, c);
-  auto out = recovery.plan(lane, cones, pose, speed, steer);
+  auto out = recovery.plan(lane, cones, pose, speed, steer, nullptr, nullptr, cone_ages);
   if (observation.returning) observation.decision = "blocked";
   if (!out.rollout_ok || out.mode == PlanMode::Fallback || out.path_local.size() < 4) return std::nullopt;
 

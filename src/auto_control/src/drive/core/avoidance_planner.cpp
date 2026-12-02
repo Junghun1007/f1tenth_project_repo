@@ -21,7 +21,7 @@ const char * plan_mode_name(PlanMode m) {
 
 PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vector<Vec2> & cones_world, const Pose2 & pose,
                                   double speed, double steer, const LanePin * pin,
-                                  const std::vector<Vec2> * blind_world) {
+                                  const std::vector<Vec2> * blind_world, const std::vector<double> * cone_ages) {
   const auto t0 = std::chrono::steady_clock::now();
   PlanResult out;
   const auto & ref = lane.center.size() >= 4 ? lane.center : lane.path;
@@ -45,11 +45,14 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   for (auto & a : f.arc) a -= origin.x;
   const double l0 = origin.y;
   std::vector<Vec2> mem_local, cones_sl;
-  for (const auto & w : cones_world) {
-    mem_local.push_back(to_local(w, pose));   // 롤아웃 충돌 검사: 모든 콘
+  std::vector<double> cones_soft;   // ③ 콘별 권장 여유 (나이가 있을 때만)
+  const bool aged = p_.age_clearance && cone_ages && cone_ages->size() == cones_world.size();
+  for (std::size_t i = 0; i < cones_world.size(); ++i) {
+    mem_local.push_back(to_local(cones_world[i], pose));   // 롤아웃 충돌 검사: 모든 콘
     const Vec2 sl = project_sl(mem_local.back(), f);
     if (sl.x > f.arc.back() + p_.beyond_end_margin) continue;   // 기준선 끝 너머: 차선 좌표를 믿을 수 없음
     cones_sl.push_back(sl);
+    if (aged) cones_soft.push_back(free_soft_for_age(p_, (*cone_ages)[i]));
   }
   const Vec2 rear_sl = project_sl({-p_.wheelbase, 0.0}, f);
   const double s_end = std::min(p_.s_max, f.arc.back());
@@ -92,16 +95,23 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
     std::vector<const LanePin *> pins{pin_active ? pin : nullptr};
     if (pin_active) pins.push_back(nullptr);   // 고정을 지킬 수 없으면(새로 보인 콘과 충돌) 고정 없이 다시
     std::vector<Vec2> all_sl = cones_sl, all_local = mem_local;
+    std::vector<double> all_soft = cones_soft;
     if (blind_world)
-      for (const auto & w : *blind_world) { all_local.push_back(to_local(w, pose)); all_sl.push_back(project_sl(all_local.back(), f)); }
+      for (const auto & w : *blind_world) {
+        all_local.push_back(to_local(w, pose));
+        all_sl.push_back(project_sl(all_local.back(), f));
+        if (aged) all_soft.push_back(free_soft_for_age(p_, p_.clearance_age_sec));   // 화면 밖: 기억 콘 여유
+      }
     for (const LanePin * use_pin : pins) {
       const auto & csl = use_pin || !pin_active ? cones_sl : all_sl;
       const auto & cloc = use_pin || !pin_active ? mem_local : all_local;
+      const auto & csoft = use_pin || !pin_active ? cones_soft : all_soft;
       for (const auto & tier : tiers) {
         if (!tier.lane_hard && !p_.allow_free) continue;
         std::optional<std::pair<std::vector<Vec2>, bool>> found;
         for (double extra : {0.0, p_.rollout_retry_margin}) {
-          const auto ls = frenet_dp(p_, l0, rear_sl, csl, s_end, extra, tier.lane_hard, tier.relaxed, l_des, use_pin);
+          const auto ls = frenet_dp(p_, l0, rear_sl, csl, s_end, extra, tier.lane_hard, tier.relaxed, l_des, use_pin,
+                                   aged ? &csoft : nullptr);
           if (!ls) break;
           std::vector<Vec2> path;
           path.reserve(ls->s.size());
