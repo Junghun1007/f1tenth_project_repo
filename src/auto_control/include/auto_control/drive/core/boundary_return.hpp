@@ -29,6 +29,9 @@ public:
                                  const Pose2 & pose, double speed, double steer, const PlannerParams & params,
                                  const ControlParams & control, double deceleration) const;
   void reset() { *this = {}; }
+  // 유도 경로(콘 줄 따라가기, 복귀 방향 유지, 차선 밖 회피) 중에는 차선이 둘 다 보여도 이탈 방향을 풀지 않는다.
+  // 차선 쪽에 아직 안 보인 콘이 있을 수 있어서, 복귀 시점은 콘이 끝났는지로 정한다
+  void set_guided(bool guided) { guided_ = guided; }
 
 private:
   struct Edge {
@@ -44,5 +47,6 @@ private:
   double last_capture_{-1e9};
   int departure_{0};
   int inside_frames_{0};
+  bool guided_{false};
 };
 }  // namespace auto_control::drive

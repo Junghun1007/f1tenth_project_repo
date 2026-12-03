@@ -348,7 +348,7 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     memory_time_ = now;
   }
   const double offset = outer_offset(pose, road, p.wheelbase);
-  if (paired_left && std::abs(offset) < clearance - 0.035) {
+  if (paired_left && std::abs(offset) < clearance - 0.035 && !(departure_ && guided_)) {
     if (!departure_ || ++inside_frames_ >= 3) {
       if (departure_) out.decision = "inside";
       departure_ = 0;

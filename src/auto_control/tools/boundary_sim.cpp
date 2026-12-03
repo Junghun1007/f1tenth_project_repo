@@ -1,6 +1,6 @@
 // 유도 경로(콘 통로)를 따라 차선 밖으로 나갔다 돌아오는 폐루프 시뮬레이션 (도구, 테스트 아님).
 //
-//   boundary_sim <params.yaml이 있는 녹화 폴더> side offset ramp hold start curvature gap seed [--speed m/s] [--drop p] [--trace out.csv]
+//   boundary_sim <params.yaml이 있는 녹화 폴더> side offset ramp hold start curvature gap seed [--speed m/s] [--drop p] [--trace out.csv] [--no-guard] [--hide-inner r]
 //
 // 가상 도로(직선 → 곡률 curvature 원호)에 통로를 놓고, 매 프레임 카메라에 보이는 차선·콘만 만들어
 // ControlLoop::on_lane과 같은 순서(경계 관측 → 복귀 계획 → 기본 계획 → 직전 경로 유지)로 계획하고
@@ -70,7 +70,7 @@ constexpr double kConeR = 0.065;
 
 int main(int argc, char ** argv) {
   if (argc < 10) {
-    std::fprintf(stderr, "usage: boundary_sim <dir> side offset ramp hold start curvature gap seed [--speed v] [--drop p] [--trace f]\n");
+    std::fprintf(stderr, "usage: boundary_sim <dir> side offset ramp hold start curvature gap seed [--speed v] [--drop p] [--trace f] [--no-guard] [--hide-inner r]\n");
     return 2;
   }
   const Settings s = load_settings(argv[1]);
@@ -82,7 +82,11 @@ int main(int argc, char ** argv) {
   double drop = 0.04;   // 한 프레임에 차선 하나를 통째로 놓칠 확률
   std::FILE * trace = nullptr;
   std::string trace_name;
+  double hide_inner = 0;   // --hide-inner r: 통로 안쪽(차선 쪽) 줄 콘을 r(m)보다 가까워질 때까지 못 봄 (늦게 보이는 콘)
+  bool guard = true;   // --no-guard: 유도 경로 중 복귀 막기·지나친 콘 다시 넣기 없이 (비교용)
   for (int i = 10; i < argc; ++i) {
+    if (!std::strcmp(argv[i], "--no-guard")) guard = false;
+    if (!std::strcmp(argv[i], "--hide-inner") && i + 1 < argc) hide_inner = std::atof(argv[++i]);
     if (!std::strcmp(argv[i], "--speed") && i + 1 < argc) top_speed = std::atof(argv[++i]);
     if (!std::strcmp(argv[i], "--drop") && i + 1 < argc) drop = std::atof(argv[++i]);
     if (!std::strcmp(argv[i], "--trace") && i + 1 < argc) {
@@ -123,10 +127,12 @@ int main(int argc, char ** argv) {
     return side * offset * (1 - smoothstep((s - begin - ramp - hold) / ramp));
   };
   std::vector<Vec2> cones;
+  std::vector<char> inner;   // 통로의 차선 쪽 줄
   for (double q = begin; q <= finish + 1e-6; q += 0.30) {
     const double d = detour(q);
     for (const double l : {d - gap, d + gap}) {
       cones.push_back(world(q + 0.02 * gauss(rng), l + 0.02 * gauss(rng)));
+      inner.push_back(side * (l - d) < 0);
     }
   }
   // 차선 안을 막는 콘 (통로를 벗어난 지름길·반대쪽 우회를 막음)
@@ -234,6 +240,7 @@ int main(int argc, char ** argv) {
         for (const auto & [b, w] : shadows) hidden |= std::abs(bearing - b) < w;
         shadows.push_back({bearing, std::atan(kConeR / range) * 1.6});
         if (hidden || uni(rng) < 0.10) continue;
+        if (hide_inner > 0 && i < inner.size() && inner[i] && range > hide_inner) continue;
         ConeObservation o;
         const double r = range + (0.01 + 0.02 * range) * gauss(rng);
         const double b = bearing + 0.01 * gauss(rng);
@@ -254,7 +261,15 @@ int main(int argc, char ** argv) {
       }
       return idx;
     });
-    const auto confirmed = memory.confirmed_world();
+    auto confirmed = memory.confirmed_world();
+    if (guard) {   // ControlLoop: 플래너가 들고 있는 지나친 콘을 다시 넣는다
+      const std::size_t n = confirmed.size();
+      for (const auto & q : planner.passed_cones()) {
+        bool known = false;
+        for (std::size_t i = 0; i < n && !known; ++i) known = std::hypot(confirmed[i].x - q.x, confirmed[i].y - q.y) < 0.1;
+        if (!known) confirmed.push_back(q);
+      }
+    }
 
     // --- 계획: ControlLoop::on_lane과 같은 순서 ---
     if (lane.valid) {
@@ -264,6 +279,10 @@ int main(int argc, char ** argv) {
     std::vector<Vec2> approach;
     for (const auto & q : plan.path_local) approach.push_back(to_local(to_world(q, plan_pose), pose));
     const bool avoiding = plan.obstacle_active || plan.mode == PlanMode::Free;
+    const auto guided_now = [&] {
+      return guard && (planner.following() || planner.return_hold() != 0);
+    };
+    boundary.set_guided(guided_now());
     auto br = boundary.observe(lane, pose, approach, avoiding, pp);
     const double decel = s.lon.mode == 2 ? s.lon.duty_only.planning_deceleration_mps2 : s.planning_decel;
     auto corrected = boundary.plan(br, confirmed, pose, speed, steer, pp, s.control, decel);
@@ -278,6 +297,7 @@ int main(int argc, char ** argv) {
       const auto & u = use_corrected ? *br.corrected : lane_;
       for (const auto & q : (u.center.size() >= 4 ? u.center : u.path)) used_center.push_back(to_local(to_world(q, plan_pose), pose));
     }
+    if (corrected && guided_now()) { corrected.reset(); br.decision = "guided"; }   // ControlLoop: 유도 경로가 끝나기 전에는 복귀 경로를 쓰지 않음
     if (corrected) {
       plan = std::move(*corrected);
       plan_pose = pose;
@@ -361,6 +381,14 @@ int main(int argc, char ** argv) {
   for (int h : hit) hits += h;
   std::printf("v=%.1f drop=%.2f side=%+d offset=%.2f ramp=%.2f hold=%.2f start=%.2f k=%+.2f gap=%.2f seed=%d | done=%d back=%d hits=%d wrong=%d jumps=%d wrongE=%d jumpsE=%d nopath=%d maxstop=%.1fs max_out=%.2f frames=%d\n",
               top_speed, drop, side, offset, ramp, hold, start, curvature, gap, seed, done, back, hits, wrong, jumps, wrong_engaged, jumps_engaged, no_path, max_stop * dt, max_out, frames);
+  if (std::getenv("SIM_HIT_DETAIL")) {   // 부딪힌 콘: 통로 구간(진입 in / 유지 hold / 복귀 out / 차선 안 막는 콘 block)과 줄(안쪽 i, 바깥 o)
+    for (std::size_t i = 0; i < cones.size(); ++i) {
+      if (!hit[i]) continue;
+      const double q = project_sl(cones[i], road).x - 1.0;
+      const char * part = i >= inner.size() ? "block" : q < begin + ramp ? "in" : q < begin + ramp + hold ? "hold" : "out";
+      std::fprintf(stderr, "hit %s%s s=%.2f\n", part, i < inner.size() ? (inner[i] ? ":i" : ":o") : "", q);
+    }
+  }
   if (trace) std::fclose(trace);
   return 0;
 }
