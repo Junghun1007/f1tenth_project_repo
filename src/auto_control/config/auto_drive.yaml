@@ -89,6 +89,8 @@
     plan.follow_frames: 6                # '보임'/'안 보임'이 이 프레임 이어지면 켜고/끔
     plan.follow_margin: 0.10             # 따라갈 선 = 콘 줄에서 붙음 여유 + 이 값 (m)
     plan.follow_lane_weight: 0.2         # 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만, 1=그대로)
+    plan.follow_min_excess: 0.05         # 차체가 차선 밖으로 이만큼(m) 나가 있을 때만 따라가기 켬, 차선 안으로 오면 바로 끔 (0=조건 없음)
+    plan.follow_row_outside: 1           # 따라갈 콘 줄이 차선 경계 근처·밖일 때만 켬 (0=끔 1=켬). 지그재그 콘(차선 안)에서는 안 켜짐
     plan.follow_seen_sec: 0.2            # 마지막 검출이 이 시간(s) 안인 콘만 '보인 콘' (기억 방식 0)
     plan.vehicle_length_m: 0.50         # 계획에 쓰는 차체 길이, 실측해서 맞출 것 (m)
     plan.vehicle_width_m: 0.30          # 계획에 쓰는 차체 폭, 실측해서 맞출 것 (m)
