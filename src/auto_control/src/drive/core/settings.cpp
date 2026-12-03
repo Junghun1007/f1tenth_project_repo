@@ -178,8 +178,6 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.follow_frames", "관측 콘 줄: '보임'이 이 프레임 이어지면 켜고, 안 보임이 이어지면 끔", "", 1, 30, 6);
   o("회피 계획", "plan.follow_margin", "관측 콘 줄: 따라갈 선을 콘 줄에서 붙음 여유보다 이만큼 더 떨어뜨림", "m", 0, 0.3, 0.10);
   o("회피 계획", "plan.follow_lane_weight", "관측 콘 줄: 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만 따름, 1=그대로)", "", 0, 1, 0.2);
-  o("회피 계획", "plan.follow_min_excess", "관측 콘 줄: 차체가 차선 밖으로 이만큼 나가 있을 때만 켬, 차선 안으로 돌아오면 바로 끔 (0=조건 없음)", "m", 0, 0.5, 0.05);
-  o("회피 계획", "plan.follow_row_outside", "관측 콘 줄: 따라갈 콘 줄이 차선 경계 근처·밖일 때만 켬 (0=끔 1=켬). 지그재그(차선 안 콘)에서 안 켜짐", "", 0, 1, 1.0);
   o("회피 계획", "plan.follow_seen_sec", "관측 콘 줄: 마지막 검출이 이 시간 안인 콘만 '보인 콘' (기억 방식 0)", "s", 0.05, 1, 0.2);
   o("회피 계획", "plan.return_keep_free", "복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리 안에 있으면 ①②로 안 돌아가고 ③ 유지 (0=끔)", "m", 0, 2, 0.2);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
@@ -370,8 +368,6 @@ Settings settings_from(const ParamRegistry & r) {
   p.follow_min_seen = int(std::lround(g("plan.follow_min_seen")));
   p.follow_frames = int(std::lround(g("plan.follow_frames")));
   p.follow_seen_sec = g("plan.follow_seen_sec");
-  p.follow_min_excess = g("plan.follow_min_excess");
-  p.follow_row_outside = g("plan.follow_row_outside") > 0.5;
   p.follow_margin = g("plan.follow_margin");
   p.follow_lane_weight = g("plan.follow_lane_weight");
   p.lane_tolerance = g("plan.lane_tolerance");

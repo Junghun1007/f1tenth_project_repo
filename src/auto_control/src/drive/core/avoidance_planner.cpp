@@ -57,11 +57,6 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
     cones_index.push_back(i);
   }
   const Vec2 rear_sl = project_sl({-p_.wheelbase, 0.0}, f);
-  const double car_excess = std::max(std::abs(l0), std::abs(rear_sl.y)) + p_.width / 2 - p_.lane_half;   // 차체가 차선 밖으로 나간 거리
-  if (follow_active_ && p_.follow_min_excess > 0 && car_excess <= 0) {   // 차선 안으로 돌아왔으면 콘 줄 따라가기를 바로 푼다
-    follow_active_ = false;
-    follow_hit_ = 0;
-  }
   const double s_end = std::min(p_.s_max, f.arc.back());
   // line_detactor 경로(코너 바깥 이동)를 기준선 대비 목표 오프셋으로
   const auto drive = smooth_center(lane.path);
@@ -104,7 +99,7 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   const bool follow_on = p_.side_clearance && p_.follow_observed && follow_active_;
   if (follow_on) near = true;   // 콘 줄이 활성 띠 밖이어도 중앙선 추종으로 바꾸지 않음
   int seen_now = 0;
-  bool row_found = false, use_follow = false, row_outside = false;
+  bool row_found = false, use_follow = false;
   DesiredOffset follow_des;
   PlannerParams follow_p = p_;   // 따라가는 동안은 콘 줄이 길: 차선 밖 벌점을 follow_lane_weight배로 줄인다. 최대 이탈은 그대로
   follow_p.w_lane = p_.w_lane * p_.follow_lane_weight;
@@ -175,9 +170,6 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
               seen_now = int(row_seen.size());
               row_found = true;
               const auto & row = row_seen.empty() ? row_all : row_seen;
-              int beyond = 0;   // 차선 경계 근처나 밖의 콘 (지그재그 콘은 차선 안, 유도 경로 바깥 줄은 차선 밖)
-              for (const auto & q : row) beyond += side * q.y >= p_.lane_half - 0.05;
-              row_outside = !row.empty() && 2 * beyond >= int(row.size());
               if (follow_on && !row.empty()) {   // 콘 줄에서 붙음 여유만큼 떨어진 선을 목표 오프셋으로
                 const double off = p_.cone_half + p_.width / 2 + p_.free_soft_clearance_outer + p_.follow_margin;
                 std::vector<Vec2> pts = row;
@@ -283,13 +275,10 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   // 관측 콘 줄 따라가기 상태: ③에서 바깥 콘이 follow_min_seen개 이상 보인 프레임이 이어지면 켜고, 이어서 안 보이면 끈다
   out.follow_seen = seen_now;
   if (p_.side_clearance && p_.follow_observed) {
-    const bool departed = p_.follow_min_excess <= 0 || car_excess >= p_.follow_min_excess;
-    const bool row_ok = !p_.follow_row_outside || row_outside;
-    const bool hit = out.mode == PlanMode::Free && row_found && seen_now >= std::max(1, p_.follow_min_seen) && departed && row_ok;
+    const bool hit = out.mode == PlanMode::Free && row_found && seen_now >= std::max(1, p_.follow_min_seen);
     if (hit) { ++follow_hit_; follow_miss_ = 0; } else { ++follow_miss_; follow_hit_ = 0; }
     if (follow_hit_ >= std::max(1, p_.follow_frames)) follow_active_ = true;
     if (follow_miss_ >= std::max(1, p_.follow_frames)) follow_active_ = false;
-    if (row_found && !row_ok) { follow_active_ = false; follow_hit_ = 0; }   // 콘 줄이 차선 안(지그재그): 바로 푼다
   } else {
     follow_hit_ = follow_miss_ = 0;
     follow_active_ = false;

@@ -220,34 +220,3 @@ TEST(follow_observed_row_instead_of_returning_to_center) {   // 관측 콘 줄 �
   for (int k = 0; k < 3; ++k) follow.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &unseen_row);   // 더 안 보이면 푼다
   CHECK(!follow.following());
 }
-
-TEST(follow_observed_only_when_departed) {   // 차선 이탈 때만 콘 줄 따라가기: 차선 안 콘(지그재그)이나 차가 차선 안이면 켜지지 않는다
-  auto shifted = [](double y) {
-    LaneObservation lane;
-    for (double x = 0.0; x <= 3.0 + 1e-9; x += 0.05) { lane.path.push_back({x, y}); lane.center.push_back({x, y}); }
-    lane.valid = true;
-    return lane;
-  };
-  std::vector<Vec2> row;
-  for (double x = 0.3; x <= 3.0 + 1e-9; x += 0.3) row.push_back({x, -0.35});
-  std::vector<Vec2> blocked = row;
-  for (double l = -0.25; l <= 1.01; l += 0.15) blocked.push_back({1.2, l + 0.40});
-  const std::vector<char> seen(blocked.size(), 1);
-  PlannerParams p;
-  p.side_clearance = true;
-  p.follow_observed = true;
-  p.follow_min_seen = 2;
-  p.follow_frames = 3;
-  // 차선 밖(0.40 나감) + 바깥 줄이 차선 밖: 켜진다
-  AvoidancePlanner out(p, ControlParams{});
-  for (int k = 0; k < 3; ++k) out.plan(shifted(0.40), blocked, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen);
-  CHECK(out.following());
-  // 차가 차선 안으로 돌아오면 바로 푼다
-  out.plan(shifted(0.0), row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen);
-  CHECK(!out.following());
-  // 같은 장면이라도 이탈 조건을 크게 잡으면(차체 0.225 m 나감 < 0.3) 켜지지 않는다
-  p.follow_min_excess = 0.3;
-  AvoidancePlanner strict(p, ControlParams{});
-  for (int k = 0; k < 5; ++k) strict.plan(shifted(0.40), blocked, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen);
-  CHECK(!strict.following());
-}

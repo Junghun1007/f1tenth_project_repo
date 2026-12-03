@@ -34,12 +34,7 @@ struct PlannerParams {
   int follow_min_seen{2}, follow_frames{3};
   double follow_margin{0.10};     // 따라갈 선 = 콘 줄에서 콘 반폭 + 차체 반폭 + free_soft_clearance_outer + 이 값
   double follow_lane_weight{0.5};   // 따라가는 동안 차선 밖 벌점 배율 (0 = 콘 줄만, 1 = 그대로)
-  double follow_seen_sec{0.2};
-  // 차선 이탈 때만 따라가기 (지그재그에서 콘 줄 따라가기가 켜져 차선 밖으로 나가는 것을 막음):
-  // follow_min_excess: 차체가 차선 밖으로 이만큼(m) 나가 있는 프레임만 '보임'으로 센다. 차선 안으로 돌아오면 바로 푼다 (0 = 조건 없음)
-  // follow_row_outside: 따라갈 콘 줄의 절반 이상이 차선 경계 근처나 밖(차선 반폭 − 0.05 m 너머)일 때만. 아니면 바로 푼다
-  double follow_min_excess{0.05};
-  bool follow_row_outside{true};   // 제어 루프: 마지막 검출이 이 시간 안이면 '보인 콘' (기억 방식 0만, 3은 전부 보인 콘)
+  double follow_seen_sec{0.2};   // 제어 루프: 마지막 검출이 이 시간 안이면 '보인 콘' (기억 방식 0만, 3은 전부 보인 콘)
   double w_obstacle{4000}, w_lane{400}, w_lane_linear{40}, lane_quad_cap{0.06}, w_lane_linear_free{4};
   double lane_tolerance{0.03}, lane_return_distance{0.8};
   double free_max_excess{1.0};
