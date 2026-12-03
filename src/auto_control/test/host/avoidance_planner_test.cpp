@@ -144,8 +144,43 @@ TEST(free_side_clearance_hugs_the_cone_on_the_avoiding_side) {   // ③ 방향 �
   const auto b = on.plan(straight_lane(), cones, {0, 0, 0}, 1.0, 0.0);
   CHECK(a.mode == PlanMode::Free && b.mode == PlanMode::Free);
   CHECK(on.free_side() == -1);
+  CHECK(b.side.side == -1 && b.side.source == 3 && !b.side.flipped);   // 판단 기록: 1차 경로가 오른쪽으로 벗어남
+  CHECK(b.side.cone_class.size() == cones.size() && b.side.cone_class[0] == 1);   // 오른쪽 바깥 콘 = 붙을 기준
+  CHECK(b.side.cone_class[1] == 2 && !b.side.first_path.empty());                // 차선을 막는 벽 = 멀리할 콘
+  CHECK(a.side.side == 0 && a.side.cone_class.empty());                           // 끄면 기록 없음
   CHECK(lateral_at(b, 1.5) < lateral_at(a, 1.5) - 0.01);   // 바깥(오른쪽) 콘 쪽으로
   CHECK(lateral_at(b, 1.5) > -0.85 + 0.065 + 0.15);        // 그래도 바깥 콘과 겹치지 않음
   const auto c = on.plan(straight_lane(), {}, {0, 0, 0}, 1.0, 0.0);   // 콘이 없어 ③을 벗어나면 방향 기억을 푼다
   CHECK(c.mode == PlanMode::Center && on.free_side() == 0);
+}
+
+TEST(return_hold_keeps_the_side_and_widens_the_passed_cones) {   // 복귀 방향 유지: ③ 뒤 ①②에서도 반대쪽 콘을 넓게
+  PlannerParams p;
+  p.free_soft_clearance = 0.05;
+  p.side_clearance = true;
+  std::vector<Vec2> wall{{1.5, -0.85}};
+  for (double l = -0.20; l <= 1.01; l += 0.15) wall.push_back({1.5, l});
+  const std::vector<Vec2> passed{{1.0, 0.24}};   // 복귀 중 왼쪽(지나치는) 콘: ③에서도 보여 안쪽으로 분류된다
+  wall.push_back(passed[0]);
+  auto lateral_at = [](const PlanResult & r, double x) {
+    for (std::size_t i = 1; i < r.path_local.size(); ++i)
+      if (r.path_local[i].x >= x) return r.path_local[i].y;
+    return 0.0;
+  };
+  AvoidancePlanner plain(p, ControlParams{});
+  CHECK(plain.plan(straight_lane(), wall, {0, 0, 0}, 1.0, 0.0).mode == PlanMode::Free);
+  const auto a = plain.plan(straight_lane(), passed, {0, 0, 0}, 1.0, 0.0);
+  CHECK(a.mode == PlanMode::Lane && plain.free_side() == 0 && plain.return_hold() == 0 && a.side.source == 0);   // 끄면 그대로
+  p.return_hold_distance = 0.5;
+  p.return_soft_clearance = 0.12;
+  AvoidancePlanner hold(p, ControlParams{});
+  const auto f = hold.plan(straight_lane(), wall, {0, 0, 0}, 1.0, 0.0);
+  CHECK(f.mode == PlanMode::Free && hold.free_side() == -1 && f.side.cone_class.back() == 2);
+  CHECK(hold.passed_cones().size() >= 1);
+  const auto b = hold.plan(straight_lane(), passed, {0, 0, 0}, 1.0, 0.0);
+  CHECK(b.mode == PlanMode::Lane && hold.return_hold() == -1 && hold.free_side() == -1);
+  CHECK(b.side.source == 4 && b.side.side == -1 && b.side.cone_class.size() == 1 && b.side.cone_class[0] == 2);
+  CHECK(lateral_at(b, 1.0) < lateral_at(a, 1.0) - 0.01);   // 지나치는(왼쪽) 콘에서 더 멀리
+  const auto c = hold.plan(straight_lane(), {}, {1.0, 0, 0}, 1.0, 0.0);   // 0.5 m 넘게 가고 옆에 콘이 없으면 푼다
+  CHECK(c.mode == PlanMode::Center && hold.return_hold() == 0 && hold.free_side() == 0 && hold.passed_cones().empty());
 }

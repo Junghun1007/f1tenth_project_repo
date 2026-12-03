@@ -24,6 +24,9 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
                                   const std::vector<Vec2> * blind_world) {
   const auto t0 = std::chrono::steady_clock::now();
   PlanResult out;
+  if (have_pose_) hold_travel_ += std::hypot(pose.x - last_pose_.x, pose.y - last_pose_.y);
+  last_pose_ = pose;
+  have_pose_ = true;
   const auto & ref = lane.center.size() >= 4 ? lane.center : lane.path;
   if (ref.size() < 4 || lane.path.size() < 2) {
     out.mode = PlanMode::Fallback;
@@ -45,11 +48,13 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
   for (auto & a : f.arc) a -= origin.x;
   const double l0 = origin.y;
   std::vector<Vec2> mem_local, cones_sl;
-  for (const auto & w : cones_world) {
-    mem_local.push_back(to_local(w, pose));   // 롤아웃 충돌 검사: 모든 콘
+  std::vector<std::size_t> cones_index;   // cones_sl[i]가 cones_world의 몇 번째인지 (판단 기록용)
+  for (std::size_t i = 0; i < cones_world.size(); ++i) {
+    mem_local.push_back(to_local(cones_world[i], pose));   // 롤아웃 충돌 검사: 모든 콘
     const Vec2 sl = project_sl(mem_local.back(), f);
     if (sl.x > f.arc.back() + p_.beyond_end_margin) continue;   // 기준선 끝 너머: 차선 좌표를 믿을 수 없음
     cones_sl.push_back(sl);
+    cones_index.push_back(i);
   }
   const Vec2 rear_sl = project_sl({-p_.wheelbase, 0.0}, f);
   const double s_end = std::min(p_.s_max, f.arc.back());
@@ -76,6 +81,20 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
     near = true;
     if (c.x < 3.0) out.obstacle_active = true;
   }
+  // 복귀 방향 유지: ③에서 지나친 콘(안쪽으로 분류된 콘)만 기억해 넓게 둔다. 그 콘이 차 옆(앞차축~차 뒤)에 있으면 유지를 풀지 않는다
+  const bool hold_on = p_.side_clearance && p_.return_hold_distance > 0 && hold_side_ != 0 && !passed_world_.empty();
+  std::vector<char> passed(cones_sl.size(), 0);
+  bool alongside = false, keep_free = false;
+  if (hold_on)
+    for (std::size_t i = 0; i < cones_sl.size(); ++i) {
+      const auto & w = cones_world[cones_index[i]];
+      for (const auto & q : passed_world_)
+        if (std::hypot(w.x - q.x, w.y - q.y) < 0.1) { passed[i] = 1; break; }
+      const auto & c = cones_sl[i];
+      if (!passed[i] || std::abs(c.y - l0) > 0.6) continue;
+      if (c.x > -(p_.wheelbase + p_.rear_overhang) - 0.1 && c.x < 0.3) alongside = true;
+      if (p_.return_keep_free > 0 && c.x > -(p_.wheelbase + p_.rear_overhang) - 0.1 && c.x < p_.return_keep_free) keep_free = true;
+    }
   const bool pin_active = pin && pin->s.size() >= 2 && pin->end_s > 0;
   if (pin_active) { near = true; out.obstacle_active = true; }   // 화면 밖 콘 옆을 지나는 중: 중앙선 추종으로 바꾸지 않음
 
@@ -99,24 +118,47 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
       const auto & cloc = use_pin || !pin_active ? mem_local : all_local;
       for (const auto & tier : tiers) {
         if (!tier.lane_hard && !p_.allow_free) continue;
+        // 복귀 중 지나친 콘이 차 옆~앞 return_keep_free 안에 남아 있으면 ①②로 돌아가지 않고 ③(방향 유지)으로 마저 지나간다
+        if (tier.lane_hard && keep_free && p_.allow_free) continue;
         // ③ 방향 기준 여유: 차선을 벗어나는 쪽(피하는 방향)의 콘은 붙고(outer), 경로와 차선 중앙 사이 콘은 넓게(inner)
         std::vector<double> side_soft;
         int side = 0;
+        SideDecision decision;
         if (!tier.lane_hard && p_.side_clearance && !csl.empty()) {
           const auto first = frenet_dp(p_, l0, rear_sl, csl, s_end, 0.0, false, false, l_des, use_pin);
           if (first) {
             const double out_now = std::max(std::abs(l0), std::abs(rear_sl.y)) + p_.width / 2 - p_.lane_half;
-            if (out_now > 0) side = (std::abs(l0) >= std::abs(rear_sl.y) ? l0 : rear_sl.y) >= 0 ? 1 : -1;   // 이미 나가 있는 쪽
-            else if (free_side_ != 0) side = free_side_;                                                      // 직전 방향 유지
-            else {                                                                                            // 첫 경로가 가장 크게 벗어나는 쪽
+            if (out_now > 0) {                                                                                // 이미 나가 있는 쪽
+              side = (std::abs(l0) >= std::abs(rear_sl.y) ? l0 : rear_sl.y) >= 0 ? 1 : -1;
+              decision.source = 1;
+            } else if (free_side_ != 0) {                                                                     // 직전 방향 유지
+              side = free_side_;
+              decision.source = 2;
+            } else {                                                                                          // 첫 경로가 가장 크게 벗어나는 쪽
               double far = 0;
               for (double l : first->l) if (std::abs(l) > std::abs(far)) far = l;
               side = far >= 0 ? 1 : -1;
+              decision.source = 3;
             }
-            for (const auto & c : csl) {
-              const double lp = interp(c.x, first->s, first->l);
-              side_soft.push_back((c.y - lp) * side > 0 ? p_.free_soft_clearance_outer : p_.free_soft_clearance_inner);
+            decision.cone_class.assign(cones_world.size(), 0);
+            for (std::size_t i = 0; i < csl.size(); ++i) {
+              const double lp = interp(csl[i].x, first->s, first->l);
+              const bool outer = (csl[i].y - lp) * side > 0;
+              side_soft.push_back(outer ? p_.free_soft_clearance_outer : p_.free_soft_clearance_inner);
+              if (i < cones_index.size()) decision.cone_class[cones_index[i]] = outer ? 1 : 2;   // 화면 밖(blind) 콘은 기록 안 함
             }
+            for (std::size_t i = 0; i < first->s.size(); ++i) decision.first_path.push_back(from_frenet(first->s[i], first->l[i], f));
+          }
+        }
+        // ①② 복귀 방향 유지: 반대쪽(지나치는) 콘만 권장 여유를 return_soft_clearance 이상으로
+        if (tier.lane_hard && hold_on && free_side_ != 0 && !csl.empty()) {
+          const double base_soft = tier.relaxed ? p_.relaxed_soft_clearance : p_.soft_clearance;
+          decision.source = 4;
+          decision.cone_class.assign(cones_world.size(), 0);
+          for (std::size_t i = 0; i < csl.size(); ++i) {
+            const bool opp = i < passed.size() && passed[i];   // 화면 밖(blind) 콘은 기본 여유
+            side_soft.push_back(opp ? std::max(base_soft, p_.return_soft_clearance) : base_soft);
+            if (opp && i < cones_index.size()) decision.cone_class[cones_index[i]] = 2;
           }
         }
         // 여유를 늘려 가며 탐색: 롤아웃이 충돌을 예상하면 여유를 늘려 한 번 더. far = 기준선에서 가장 크게 벗어난 l
@@ -139,11 +181,23 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
           }
           return best;
         };
-        auto found = search(side_soft.empty() ? nullptr : &side_soft);
+        const bool ret_hold = decision.source == 4;
+        auto found = search(side_soft.empty() || ret_hold ? nullptr : &side_soft);
+        // 복귀 방향 유지는 단계 선택을 바꾸지 않는다: 이 단계가 원래 통과할 때만 넓힌 여유로 다시 찾고,
+        // 그 경로도 통과하고 롤아웃이 나빠지지 않을 때만 쓴다 (넓힌 여유 때문에 ②가 ③보다 먼저 뽑혀 반대쪽 콘에 붙는 것을 막음)
+        if (ret_hold) {
+          bool used = false;
+          if (found && (!p_.require_rollout || found->ok)) {
+            auto wide = search(&side_soft);
+            if (wide && (wide->ok || !found->ok)) { found = std::move(wide); used = true; }
+          }
+          if (!used) decision = SideDecision{};
+        }
         // 방향 기준 여유 때문에 반대쪽(바깥 콘이 없는 쪽)으로 넘어가면 방향이 뒤집힌 것: 보통 ③ 경로를 쓴다
-        if (!side_soft.empty() && found && found->far * side < 0) {
+        if (!side_soft.empty() && side != 0 && found && found->far * side < 0) {
           found = search(nullptr);
           side = 0;
+          decision.flipped = true;
         }
         if (!found || (p_.require_rollout && !found->ok)) continue;
         out.path_local = std::move(found->path);
@@ -151,6 +205,13 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
         out.mode = tier.mode;
         out.pinned = use_pin != nullptr;
         if (!tier.lane_hard && side != 0) free_side_ = side;
+        if (!tier.lane_hard && (side != 0 || decision.flipped)) {
+          decision.side = side;
+          out.side = std::move(decision);
+        } else if (decision.source == 4) {
+          decision.side = free_side_;
+          out.side = std::move(decision);
+        }
         have = true;
         break;
       }
@@ -169,7 +230,28 @@ PlanResult AvoidancePlanner::plan(const LaneObservation & lane, const std::vecto
     last_path_world_.clear();
     for (const auto & q : out.path_local) last_path_world_.push_back(to_world(q, pose));
   }
-  if (out.mode != PlanMode::Free) free_side_ = 0;   // ③을 벗어나면 방향 기억을 푼다
+  // ③을 벗어나면 방향 기억을 푼다. 복귀 방향 유지가 켜져 있으면 일정 거리를 더 가고 반대쪽 콘이 차 옆을 지날 때까지 유지
+  if (out.mode == PlanMode::Free) {
+    if (free_side_ != 0) { hold_side_ = free_side_; hold_travel_ = 0; }
+    if (!hold_active_ && out.side.side == 0) passed_world_.clear();
+    if (out.side.side != 0 && out.side.cone_class.size() == cones_world.size())   // 이번에 지나치는(안쪽) 콘을 더한다
+      for (std::size_t i = 0; i < cones_world.size(); ++i) {
+        if (out.side.cone_class[i] != 2) continue;
+        bool dup = false;
+        for (auto & q : passed_world_)
+          if (std::hypot(q.x - cones_world[i].x, q.y - cones_world[i].y) < 0.1) { q = cones_world[i]; dup = true; break; }
+        if (!dup && passed_world_.size() < 64) passed_world_.push_back(cones_world[i]);
+      }
+    hold_active_ = false;
+  } else if (hold_on && (hold_travel_ < p_.return_hold_distance || alongside)) {
+    free_side_ = hold_side_;
+    hold_active_ = true;
+  } else {
+    free_side_ = 0;
+    hold_side_ = 0;
+    hold_active_ = false;
+    passed_world_.clear();
+  }
   if (!out.rollout_ok) out.speed_cap = c_.rollout_fail_speed;
   out.compute_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return out;

@@ -20,6 +20,12 @@ struct PlannerParams {
   // free_soft_clearance_outer로 붙고, 경로와 차선 중앙 사이(지나치는 장애물, 곧 시야 밖으로 빠짐)의 콘은 free_soft_clearance_inner
   bool side_clearance{false};
   double free_soft_clearance_outer{0.07}, free_soft_clearance_inner{0.09};
+  // 복귀 방향 유지 (시험, side_clearance가 켜져 있을 때만, 0 = 끔): ③이 끝나 ①②로 돌아온 뒤에도 피하던 방향을
+  // return_hold_distance(m) 더 가고 ③에서 지나친(안쪽) 콘이 차 옆을 다 지날 때까지 유지하고, 그동안 ①②에서도 그 콘에만
+  // return_soft_clearance 이상의 권장 여유를 준다. 복귀하며 차선 쪽으로 코너를 잘라 유도 경로 끝 콘을 스치는 것을 막는다
+  double return_hold_distance{0.0}, return_soft_clearance{0.09};
+  // 복귀 방향 유지 중 지나친 콘이 차 옆 ~ 앞차축 앞 return_keep_free(m) 안에 있으면 ①②를 건너뛰고 ③으로 지나간다 (0 = 끔)
+  double return_keep_free{0.0};
   double w_obstacle{4000}, w_lane{400}, w_lane_linear{40}, lane_quad_cap{0.06}, w_lane_linear_free{4};
   double lane_tolerance{0.03}, lane_return_distance{0.8};
   double free_max_excess{1.0};
@@ -60,7 +66,7 @@ struct LanePin { std::vector<double> s, l; double end_s{0}; double tol{0.03}; };
 std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rear_sl, const std::vector<Vec2> & cones_sl,
                                     double s_end, double margin_extra, bool lane_hard, bool relaxed,
                                     const DesiredOffset & l_des, const LanePin * pin = nullptr,
-                                    const std::vector<double> * cone_soft = nullptr);   // cones_sl과 같은 순서의 콘별 권장 여유 (③만)
+                                    const std::vector<double> * cone_soft = nullptr);   // cones_sl과 같은 순서의 콘별 권장 여유 (없으면 단계 기본값)
 
 
 struct RolloutResult { bool ok{true}; double min_gap{1e9}; };

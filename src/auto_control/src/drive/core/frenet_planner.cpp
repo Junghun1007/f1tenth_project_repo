@@ -31,8 +31,8 @@ std::optional<FrenetPath> frenet_dp(const PlannerParams & p, double l0, Vec2 rea
   else { hard = p.free_hard_clearance; soft = p.free_soft_clearance; }
   hard += margin_extra;
   soft += margin_extra;
-  // 콘별 권장 여유는 ③ 차선 밖 단계에만 (①② 차선 안은 그대로)
-  const bool per_cone = !lane_hard && !relaxed && cone_soft && cone_soft->size() == cones_sl.size();
+  // 콘별 권장 여유: ③ 방향 기준 여유, ①② 복귀 방향 유지 (부르는 쪽이 단계에 맞게 채운다)
+  const bool per_cone = cone_soft && cone_soft->size() == cones_sl.size();
   // 앞차축 뒤(과거) 경로: 앞차축~뒷차축 직선 외삽
   const double hist_slope = (l0 - rear_sl.y) / std::max(-rear_sl.x, 1e-6);
   const double cur_excess = std::max(0.0, std::max(std::abs(l0), std::abs(rear_sl.y)) + hw - p.lane_half);

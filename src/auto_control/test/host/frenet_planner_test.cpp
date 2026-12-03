@@ -124,7 +124,7 @@ TEST(forward_arc_extension_keeps_turning) {   // 반지름 1 m로 꺾이다 잘�
   CHECK(tight.back().y > e.back().y + 0.02);
 }
 
-// ③ 차선 밖 콘별 권장 여유: 한쪽 콘의 여유를 키우면 그 콘에서 비킨다. ①② 차선 안은 콘별 여유를 쓰지 않는다
+// 콘별 권장 여유: 한쪽 콘의 여유를 키우면 그 콘에서 비킨다. 부르는 쪽이 단계에 맞게 채운다 (③ 방향 기준, ①② 복귀 방향 유지)
 TEST(free_tier_per_cone_soft_clearance) {
   PlannerParams P;
   P.free_soft_clearance = 0.05;
@@ -138,6 +138,8 @@ TEST(free_tier_per_cone_soft_clearance) {
   CHECK(wide->l[10] < base->l[10] - 0.01);   // s=1.5 (ds 0.15)
   const auto lane = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, true, false, {});
   const auto lane_wide = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, true, false, {}, nullptr, &left_wide);
-  CHECK(lane.has_value() == lane_wide.has_value());
-  if (lane && lane_wide) CHECK(lane->l == lane_wide->l);
+  const std::vector<double> lane_same{P.soft_clearance, P.soft_clearance};
+  const auto lane_eq = frenet_dp(P, 0.0, {-0.33, 0.0}, gate, 3.0, 0.0, true, false, {}, nullptr, &lane_same);
+  CHECK(lane && lane_eq && lane->l == lane_eq->l);   // 단계 기본값과 같으면 그대로 (①② 복귀 방향 유지도 같은 경로로 씀)
+  if (lane && lane_wide) CHECK(lane_wide->l[15] <= lane->l[15]);   // s=1.5 (ds_lane 0.10): 왼쪽 콘 여유를 키우면 오른쪽으로
 }

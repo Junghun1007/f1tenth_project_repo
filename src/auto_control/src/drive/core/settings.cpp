@@ -171,6 +171,9 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.side_clearance", "③ 방향 기준 여유 (시험, 0=끔 1=켬): 피하는 쪽 콘에 붙고, 지나치는 안쪽 콘과는 넓게", "", 0, 1, 0.0);
   o("회피 계획", "plan.free_soft_clearance_outer", "③ 방향 기준 켰을 때: 피하는 쪽(바깥) 콘 권장 여유", "m", 0, 0.3, 0.07);
   o("회피 계획", "plan.free_soft_clearance_inner", "③ 방향 기준 켰을 때: 지나치는 안쪽 콘 권장 여유", "m", 0, 0.3, 0.09);
+  o("회피 계획", "plan.return_hold_distance", "복귀 방향 유지 거리 (방향 기준 켰을 때, 0=끔): ③이 끝난 뒤 이만큼 + ③ 때 지나친 콘이 차 옆을 지날 때까지 피하던 방향 유지", "m", 0, 3, 0.0);
+  o("회피 계획", "plan.return_soft_clearance", "복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유", "m", 0, 0.3, 0.09);
+  o("회피 계획", "plan.return_keep_free", "복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리 안에 있으면 ①②로 안 돌아가고 ③ 유지 (0=끔)", "m", 0, 2, 0.0);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
   o("회피 계획", "plan.vehicle_rear_overhang_m", "뒤 차축 → 뒤 범퍼 (실측)", "m", 0, 0.3, 0.12);
@@ -296,6 +299,7 @@ void register_params(ParamRegistry & r) {
   r.add_order_constraint("plan.free_hard_clearance", "plan.free_soft_clearance_outer");
   r.add_order_constraint("plan.free_hard_clearance", "plan.free_soft_clearance_inner");
   r.add_order_constraint("plan.relaxed_hard_clearance", "plan.relaxed_soft_clearance");
+  r.add_order_constraint("plan.hard_clearance", "plan.return_soft_clearance");
   r.add_order_constraint("object.min_height_m", "object.max_height_m");
 }
 
@@ -351,6 +355,9 @@ Settings settings_from(const ParamRegistry & r) {
   p.side_clearance = g("plan.side_clearance") > 0.5;
   p.free_soft_clearance_outer = g("plan.free_soft_clearance_outer");
   p.free_soft_clearance_inner = g("plan.free_soft_clearance_inner");
+  p.return_hold_distance = g("plan.return_hold_distance");
+  p.return_soft_clearance = g("plan.return_soft_clearance");
+  p.return_keep_free = g("plan.return_keep_free");
   p.lane_tolerance = g("plan.lane_tolerance");
   p.activation_margin = g("plan.activation_margin_m");
   p.w_obstacle = g("plan.w_obstacle");

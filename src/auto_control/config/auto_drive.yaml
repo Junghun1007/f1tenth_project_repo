@@ -81,6 +81,9 @@
     plan.side_clearance: 0               # ③ 방향 기준 여유 (시험, 0=끔 1=켬). 기본 끔
     plan.free_soft_clearance_outer: 0.07  # ③ 켰을 때: 피하는 쪽(바깥) 콘 권장 여유 (m)
     plan.free_soft_clearance_inner: 0.09  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
+    plan.return_hold_distance: 0.0       # 복귀 방향 유지 거리 (m, 방향 기준 켰을 때, 0=끔). ③ 끝난 뒤 + 반대쪽 콘이 차 옆을 지날 때까지
+    plan.return_soft_clearance: 0.09     # 복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유 (m)
+    plan.return_keep_free: 0.0           # 복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리(m) 안이면 ③ 유지 (0=끔)
     plan.vehicle_length_m: 0.50         # 계획에 쓰는 차체 길이, 실측해서 맞출 것 (m)
     plan.vehicle_width_m: 0.30          # 계획에 쓰는 차체 폭, 실측해서 맞출 것 (m)
     plan.vehicle_rear_overhang_m: 0.12  # 뒤 차축 → 뒤 범퍼 (m)
