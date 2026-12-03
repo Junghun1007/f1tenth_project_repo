@@ -72,7 +72,7 @@ class ActuatorCommanderNode(Node):
         self.declare_parameter("immediate_stop_on_accelerator_release", True)
 
         self.declare_parameter("servo_left", 1.0)
-        self.declare_parameter("servo_center", 0.46)
+        self.declare_parameter("servo_center", 0.47)
         self.declare_parameter("servo_right", 0.0)
         self.declare_parameter("servo_center_topic", "/servo_center")
         self.declare_parameter("servo_center_file", SERVO_CENTER_FILE)

@@ -10,7 +10,7 @@ struct SteeringParams {
   double rate_limit_rad_s{240.0 * 3.14159265358979323846 / 180.0};
   double max_steer_rad{30.0 * 3.14159265358979323846 / 180.0};
   double corner_heading_threshold_rad{60.0 * 3.14159265358979323846 / 180.0};
-  double servo_left{1.0}, servo_center{0.5}, servo_right{0.0};
+  double servo_left{1.0}, servo_center{0.47}, servo_right{0.0};
   bool inverted{true};
   bool stop_hold{true};
 };

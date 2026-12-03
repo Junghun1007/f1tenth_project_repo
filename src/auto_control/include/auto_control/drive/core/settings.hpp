@@ -36,7 +36,7 @@ struct Settings {
   double maximum_lateral_accel{1.6}, planning_decel{0.5};
   double stanley_gain{1.3}, stanley_softening{0.3}, heading_lookahead_m{0.05};
   double steering_current_weight{0.4}, steering_rate_rad_s{240.0 * 3.14159265358979323846 / 180.0};
-  double servo_center{0.5};        // 조향 0일 때 서보 위치 (수동·자동 공통, 파라미터 창에서 실시간)
+  double servo_center{0.47};        // 조향 0일 때 서보 위치 (수동·자동 공통, 파라미터 창에서 실시간)
   double link_loss_stop_sec{1.0};
   int lane_check_mode{1};
   bev_handoff::LaneTuning rgb_lane, ir_lane;
