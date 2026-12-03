@@ -151,9 +151,9 @@ void register_params(ParamRegistry & r) {
   o("콘 기억", "memory.gate_lateral", "옆 방향 게이트", "m", 0.01, 0.3, 0.06);
   o("콘 기억", "memory.merge_distance", "병합 거리", "m", 0.01, 0.3, 0.10);
   o("콘 기억", "memory.confirm_hits", "확정 관측 횟수", "", 1, 20, 3);
-  o("콘 기억", "memory.miss_delete", "놓침 삭제 횟수", "", 1, 50, 2);
+  o("콘 기억", "memory.miss_delete", "놓침 삭제 횟수", "", 1, 50, 3);
   o("콘 기억", "memory.delete_behind", "뒤 삭제 거리", "m", 0, 1, 0.30);
-  o("콘 기억", "memory.ghost_timeout_sec", "유령 기억 정리: 이 시간 동안 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)", "s", 0, 10, 1.0);
+  o("콘 기억", "memory.ghost_timeout_sec", "유령 기억 정리: 이 시간 동안 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)", "s", 0, 10, 2.0);
   o("콘 기억", "memory.mode", "기억 방식 (0=월드, 1=차선 기준 단기, 2=보이는 콘+화면 밖 고정, 3=기억 없음)", "", 0, 3, 0);
   o("콘 기억", "memory.lane_confirm_hits", "[차선 기준] 사용 전 관측 횟수", "", 1, 10, 3);
   o("콘 기억", "memory.lane_miss_delete", "[차선 기준] 보이는 구간 놓침 삭제", "", 1, 20, 3);
@@ -212,7 +212,7 @@ void register_params(ParamRegistry & r) {
   d("코너 경로 계획 (실험)", "corner_plan.v0_mps", "내륜차가 0이 되는 속도 V₀ (슬립, 실측으로 맞출 것)", "m/s", 0.3, 4, 1.3);
   d("코너 경로 계획 (실험)", "corner_plan.inner_margin_m", "회전 안쪽 차선과 차체 여유", "m", 0, 0.15, 0.03);
   d("코너 경로 계획 (실험)", "corner_plan.outer_margin_m", "회전 바깥 차선과 차체 여유", "m", 0, 0.15, 0.03);
-  d("조향 (Stanley)", "drive.stanley_gain", "Stanley gain", "", 0.1, 5, 1.3);
+  d("조향 (Stanley)", "drive.stanley_gain", "Stanley gain", "", 0.1, 5, 1.35);
   d("조향 (Stanley)", "drive.stanley_softening", "softening 속도", "m/s", 0, 2, 0.3);
   d("조향 (Stanley)", "drive.heading_lookahead_m", "heading lookahead", "m", 0, 0.5, 0.08);
   d("조향 (Stanley)", "drive.steering_current_weight", "조향 필터 현재 비중", "", 0.05, 1, 0.5);

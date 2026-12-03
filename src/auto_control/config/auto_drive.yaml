@@ -62,9 +62,9 @@
     memory.gate_lateral: 0.06           # 옆 방향 게이트 (m)
     memory.merge_distance: 0.10         # 병합 거리 (m)
     memory.confirm_hits: 3.0            # 확정 관측 횟수
-    memory.miss_delete: 2.0             # 놓침 삭제 횟수
+    memory.miss_delete: 3.0             # 놓침 삭제 횟수
     memory.delete_behind: 0.30          # 뒤 삭제 거리 (m)
-    memory.ghost_timeout_sec: 1.0           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
+    memory.ghost_timeout_sec: 2.0           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
     memory.mode: 0                      # 기억 방식 (0=월드, 1=차선 기준 단기, 2=보이는 콘+화면 밖 고정, 3=기억 없음)
     memory.lane_confirm_hits: 3         # [차선 기준] 사용 전 관측 횟수
     memory.lane_miss_delete: 3          # [차선 기준] 보이는 구간에서 안 보이면 삭제
@@ -125,7 +125,7 @@
     drive.obstacle_decel: 0.5            # 장애물 감속도 (m/s²)
     drive.obstacle_accel: 0.4           # 장애물 해제 가속도 (m/s²)
     # 조향 (Stanley)
-    drive.stanley_gain: 1.3             # Stanley gain
+    drive.stanley_gain: 1.35            # Stanley gain
     drive.stanley_softening: 0.3        # softening 속도 (m/s)
     drive.heading_lookahead_m: 0.08     # heading lookahead (m)
     drive.steering_current_weight: 0.5  # 조향 필터 현재 비중
@@ -175,15 +175,15 @@
     lane.max_samples: 2000.0
     lane.centerline_line_width_px: 2.0
     lane.corner_outer_enabled: 1.0
-    lane.corner_outer_weight: 0.35
+    lane.corner_outer_weight: 0.1
     lane.corner_outer_min_turn_deg: 8.0
     lane.corner_outer_full_turn_deg: 25.0
     lane.corner_outer_window_m: 0.6
     lane.corner_outer_tangent_window_m: 0.15
     lane.corner_outer_min_length_m: 0.3
-    lane.corner_outward_offset_m: 0.08   # 코너 바깥 이동 (m)
-    lane.corner_entry_distance_m: 2.2   # 코너 진입 거리 (m)
-    lane.corner_entry_full_offset_m: 1.5 # 최대 이동 시작 거리 (m)
+    lane.corner_outward_offset_m: 0.09   # 코너 바깥 이동 (m)
+    lane.corner_entry_distance_m: 2.0   # 코너 진입 거리 (m)
+    lane.corner_entry_full_offset_m: 1.0 # 최대 이동 시작 거리 (m)
     lane.smoothing_enabled: 1.0
     lane.smoothing_strength: 0.8
     lane.smoothing_sigma_m: 0.04
@@ -250,7 +250,7 @@
     ir_lane.corner_outer_window_m: 0.6
     ir_lane.corner_outer_tangent_window_m: 0.15
     ir_lane.corner_outer_min_length_m: 0.3
-    ir_lane.corner_outward_offset_m: 0.03
+    ir_lane.corner_outward_offset_m: 0.05
     ir_lane.corner_entry_distance_m: 2.2
     ir_lane.corner_entry_full_offset_m: 0.6
     ir_lane.smoothing_enabled: 1.0
