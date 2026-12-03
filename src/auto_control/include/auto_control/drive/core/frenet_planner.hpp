@@ -16,25 +16,12 @@ struct PlannerParams {
   double hard_clearance{0.015}, soft_clearance{0.06};    // 차선 안 (지그재그 탐색 결과)
   double relaxed_hard_clearance{0.0}, relaxed_soft_clearance{0.04};
   double free_hard_clearance{0.005}, free_soft_clearance{0.10};
-  // ③ 차선 밖 방향 기준 여유 (시험, 기본 끔). 차선을 벗어나는 쪽(피하는 방향)의 콘은 방금 관측된 확실한 기준이라
-  // free_soft_clearance_outer로 붙고, 경로와 차선 중앙 사이(지나치는 장애물, 곧 시야 밖으로 빠짐)의 콘은 free_soft_clearance_inner
-  bool side_clearance{false};
-  double free_soft_clearance_outer{0.07}, free_soft_clearance_inner{0.09};
-  // 복귀 방향 유지 (시험, side_clearance가 켜져 있을 때만, 0 = 끔): ③이 끝나 ①②로 돌아온 뒤에도 피하던 방향을
-  // return_hold_distance(m) 더 가고 ③에서 지나친(안쪽) 콘이 차 옆을 다 지날 때까지 유지하고, 그동안 ①②에서도 그 콘에만
-  // return_soft_clearance 이상의 권장 여유를 준다. 복귀하며 차선 쪽으로 코너를 잘라 유도 경로 끝 콘을 스치는 것을 막는다
-  double return_hold_distance{0.0}, return_soft_clearance{0.09};
-  // 복귀 방향 유지 중 지나친 콘이 차 옆 ~ 앞차축 앞 return_keep_free(m) 안에 있으면 ①②를 건너뛰고 ③으로 지나간다 (0 = 끔)
-  double return_keep_free{0.0};
-  // 관측 콘 줄 따라가기 (시험, side_clearance가 켜져 있을 때만, 기본 끔). ③에서 피하는 쪽(바깥) 콘이 이번에 보인 것으로
-  // follow_min_seen개 이상인 프레임이 follow_frames번 이어지면 ①② 중앙선 복귀를 하지 않고, 그 콘 줄에서 콘 반폭 + 차체 반폭 +
-  // free_soft_clearance_outer만큼 떨어진 선을 따라 ③으로 간다. follow_frames번 이어서 안 보이면 푼다.
-  // (피하는 도중 관측된 콘의 반대쪽은 카메라 시야 밖이라 장애물이 있을 수 있어, 보인 콘 줄을 따라가는 편이 안전)
-  bool follow_observed{false};
-  int follow_min_seen{2}, follow_frames{3};
-  double follow_margin{0.10};     // 따라갈 선 = 콘 줄에서 콘 반폭 + 차체 반폭 + free_soft_clearance_outer + 이 값
-  double follow_lane_weight{0.5};   // 따라가는 동안 차선 밖 벌점 배율 (0 = 콘 줄만, 1 = 그대로)
-  double follow_seen_sec{0.2};   // 제어 루프: 마지막 검출이 이 시간 안이면 '보인 콘' (기억 방식 0만, 3은 전부 보인 콘)
+  // 차선 이탈 중 장애물 줄 붙어 가기: 차체가 차선 밖에 나가 있으면, 나간 쪽(바깥)에서 차 옆부터 앞으로 이어지는 콘 줄을
+  // 찾아 그 줄에서 콘 반폭 + 차체 반폭 + depart_hug_clearance 떨어진 선을 기준선으로 ③ 계획한다 (줄이 차선과 크게 꺾여도
+  // 그대로 따라감). 줄이 이어지는 동안은 ①② 중앙선 복귀를 먼저 하지 않는다 (나간 쪽 반대편 = 차선 쪽에 아직 안 보인 콘이
+  // 있을 수 있음). 줄이 끝나면 보통 계획으로 복귀
+  bool depart_hug{true};
+  double depart_hug_clearance{0.06};
   double w_obstacle{4000}, w_lane{400}, w_lane_linear{40}, lane_quad_cap{0.06}, w_lane_linear_free{4};
   double lane_tolerance{0.03}, lane_return_distance{0.8};
   double free_max_excess{1.0};

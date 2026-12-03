@@ -21,6 +21,8 @@ constexpr double kShortEdge = 0.35;
 // The same for an edge seen only far ahead: its first heading would be continued back to the car.
 constexpr double kFarEdge = 0.8;
 constexpr double kAnchorGate = 0.20;
+// Returning to the centre line waits until the car has come this much closer to it than at its farthest.
+constexpr double kApproach = 0.03;
 
 bool finite(const Vec2 & p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
@@ -191,11 +193,15 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
   const double clearance = p.lane_half - p.width / 2;
   if (!std::isfinite(now) || now <= last_capture_ || clearance <= 0) return out;
   last_capture_ = now;
-  for (auto & history : edges_) {
+  // Away from the lane, the edge on the departure side and the road keep their odometry positions for the whole
+  // departure: a lone line seen from outside is labelled against them, not by the side of the car it is on.
+  for (std::size_t j = 0; j < edges_.size(); ++j) {
+    if (departure_ && j == (departure_ > 0 ? 0u : 1u)) continue;
+    auto & history = edges_[j];
     while (!history.empty() && now - history.front().time > kEdgeMemorySec) history.pop_front();
   }
 
-  const bool memory_fresh = memory_road_.arc.size() >= 2 && now - memory_time_ <= kRoadMemorySec;
+  const bool memory_fresh = memory_road_.arc.size() >= 2 && (departure_ || now - memory_time_ <= kRoadMemorySec);
   if (!departure_ && avoiding) {
     // The paired road expires quickly. On a slow exit (braking along the guide) the car can leave the lane
     // after that, so the road kept from the edge seen last also tells which side it left on.
@@ -203,7 +209,10 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     const FrenetFrame * road = paired_fresh ? &original_road_ : memory_fresh ? &memory_road_ : nullptr;
     if (road && (paired_fresh || project_sl({pose.x, pose.y}, *road).x <= road->arc.back() + 0.5)) {
       const double offset = outer_offset(pose, *road, p.wheelbase);
-      if (std::abs(offset) >= clearance + 0.018) departure_ = offset > 0 ? 1 : -1;
+      if (std::abs(offset) >= clearance + 0.018) {
+        departure_ = offset > 0 ? 1 : -1;
+        peak_offset_ = std::abs(offset);
+      }
     }
   }
   out.side = departure_;
@@ -348,6 +357,10 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     memory_time_ = now;
   }
   const double offset = outer_offset(pose, road, p.wheelbase);
+  if (departure_) {
+    peak_offset_ = std::max(peak_offset_, departure_ * offset);
+    out.approaching = departure_ * offset < peak_offset_ - kApproach;
+  }
   if (paired_left && std::abs(offset) < clearance - 0.035 && !(departure_ && guided_)) {
     if (!departure_ || ++inside_frames_ >= 3) {
       if (departure_) out.decision = "inside";

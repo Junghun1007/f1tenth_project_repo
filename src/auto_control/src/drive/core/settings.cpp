@@ -168,18 +168,8 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.relaxed_soft_clearance", "② 차선 안·여유 축소 권장 여유", "m", 0, 0.3, 0.05);
   o("회피 계획", "plan.free_hard_clearance", "③ 차선 밖 최소 여유", "m", 0, 0.2, 0.02);
   o("회피 계획", "plan.free_soft_clearance", "③ 차선 밖 권장 여유 (바깥 콘에 붙어 돌도록 0.08→0.05)", "m", 0, 0.3, 0.05);
-  o("회피 계획", "plan.side_clearance", "③ 방향 기준 여유 (0=끔 1=켬, 관측 콘 줄 따라가기에 필요): 피하는 쪽 콘에 붙고, 지나치는 안쪽 콘과는 넓게", "", 0, 1, 1.0);
-  o("회피 계획", "plan.free_soft_clearance_outer", "③ 방향 기준 켰을 때: 피하는 쪽(바깥) 콘 권장 여유", "m", 0, 0.3, 0.05);
-  o("회피 계획", "plan.free_soft_clearance_inner", "③ 방향 기준 켰을 때: 지나치는 안쪽 콘 권장 여유", "m", 0, 0.3, 0.09);
-  o("회피 계획", "plan.return_hold_distance", "복귀 방향 유지 거리 (방향 기준 켰을 때, 0=끔): ③이 끝난 뒤 이만큼 + ③ 때 지나친 콘이 차 옆을 지날 때까지 피하던 방향 유지", "m", 0, 3, 0.3);
-  o("회피 계획", "plan.return_soft_clearance", "복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유", "m", 0, 0.3, 0.09);
-  o("회피 계획", "plan.follow_observed", "관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): ③에서 피하는 쪽 콘이 계속 보이면 중앙선으로 복귀하지 않고 그 콘 줄을 따라감", "", 0, 1, 1.0);
-  o("회피 계획", "plan.follow_min_seen", "관측 콘 줄: 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'", "", 1, 6, 4);
-  o("회피 계획", "plan.follow_frames", "관측 콘 줄: '보임'이 이 프레임 이어지면 켜고, 안 보임이 이어지면 끔", "", 1, 30, 5);
-  o("회피 계획", "plan.follow_margin", "관측 콘 줄: 따라갈 선을 콘 줄에서 붙음 여유보다 이만큼 더 떨어뜨림", "m", 0, 0.3, 0.10);
-  o("회피 계획", "plan.follow_lane_weight", "관측 콘 줄: 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만 따름, 1=그대로)", "", 0, 1, 0.2);
-  o("회피 계획", "plan.follow_seen_sec", "관측 콘 줄: 마지막 검출이 이 시간 안인 콘만 '보인 콘' (기억 방식 0)", "s", 0.05, 1, 0.2);
-  o("회피 계획", "plan.return_keep_free", "복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리 안에 있으면 ①②로 안 돌아가고 ③ 유지 (0=끔)", "m", 0, 2, 0.2);
+  o("회피 계획", "plan.depart_hug", "차선 이탈 중 장애물 줄 붙어 가기 (0=끔 1=켬): 차체가 차선 밖이면 나간 쪽 콘 줄에 붙어 가고, 줄이 끝날 때까지 중앙선 복귀를 미룸", "", 0, 1, 1.0);
+  o("회피 계획", "plan.depart_hug_clearance", "이탈 중 붙어 갈 때 차체 옆 ↔ 나간 쪽 콘 사이 목표 간격", "m", 0, 0.3, 0.06);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
   o("회피 계획", "plan.vehicle_rear_overhang_m", "뒤 차축 → 뒤 범퍼 (실측)", "m", 0, 0.3, 0.12);
@@ -302,10 +292,7 @@ void register_params(ParamRegistry & r) {
   r.add_order_constraint("drive.brake_exit_speed_error_mps", "drive.brake_entry_speed_error_mps");
   r.add_order_constraint("plan.hard_clearance", "plan.soft_clearance");
   r.add_order_constraint("plan.free_hard_clearance", "plan.free_soft_clearance");
-  r.add_order_constraint("plan.free_hard_clearance", "plan.free_soft_clearance_outer");
-  r.add_order_constraint("plan.free_hard_clearance", "plan.free_soft_clearance_inner");
   r.add_order_constraint("plan.relaxed_hard_clearance", "plan.relaxed_soft_clearance");
-  r.add_order_constraint("plan.hard_clearance", "plan.return_soft_clearance");
   r.add_order_constraint("object.min_height_m", "object.max_height_m");
 }
 
@@ -358,18 +345,8 @@ Settings settings_from(const ParamRegistry & r) {
   p.rear_overhang = g("plan.vehicle_rear_overhang_m");
   p.free_hard_clearance = g("plan.free_hard_clearance");
   p.free_soft_clearance = g("plan.free_soft_clearance");
-  p.side_clearance = g("plan.side_clearance") > 0.5;
-  p.free_soft_clearance_outer = g("plan.free_soft_clearance_outer");
-  p.free_soft_clearance_inner = g("plan.free_soft_clearance_inner");
-  p.return_hold_distance = g("plan.return_hold_distance");
-  p.return_soft_clearance = g("plan.return_soft_clearance");
-  p.return_keep_free = g("plan.return_keep_free");
-  p.follow_observed = g("plan.follow_observed") > 0.5;
-  p.follow_min_seen = int(std::lround(g("plan.follow_min_seen")));
-  p.follow_frames = int(std::lround(g("plan.follow_frames")));
-  p.follow_seen_sec = g("plan.follow_seen_sec");
-  p.follow_margin = g("plan.follow_margin");
-  p.follow_lane_weight = g("plan.follow_lane_weight");
+  p.depart_hug = g("plan.depart_hug") > 0.5;
+  p.depart_hug_clearance = g("plan.depart_hug_clearance");
   p.lane_tolerance = g("plan.lane_tolerance");
   p.activation_margin = g("plan.activation_margin_m");
   p.w_obstacle = g("plan.w_obstacle");

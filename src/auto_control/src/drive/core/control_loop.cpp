@@ -474,25 +474,15 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     std::vector<Vec2> blind;
     double blind_end = -1;
     auto cones = s_.memory_mode >= 1 ? lane_memory_cones(pose_lane, commit ? &blind : nullptr, &blind_end) : memory_.confirmed_world();
-    const std::size_t memory_cones = cones.size();
-    // 유도 경로에서 지나친(안쪽) 콘은 차 옆·뒤로 가면 기억에서 지워질 수 있다(놓침·뒤 삭제·유령 정리). 플래너가 들고 있는
-    // 지나친 콘을 다시 넣어, 복귀하며 차선 쪽으로 꺾을 때 그 콘이 충돌 검사와 복귀 방향 유지(차 옆 판정)에서 빠지지 않게 한다
-    for (const auto & q : planner_.passed_cones()) {
-      bool known = false;
-      for (std::size_t i = 0; i < memory_cones && !known; ++i) known = std::hypot(cones[i].x - q.x, cones[i].y - q.y) < 0.1;
-      if (!known) cones.push_back(q);
-    }
     if (commit) lock_.refresh(blind_end);
     const auto * pin = commit ? lock_.pin() : nullptr;
     if (recording) rec_cones_ = cones;
 
     std::optional<PlanResult> corrected_plan;
     if (rc_.boundary_return && (pin || !blind.empty())) boundary_return_.reset();
-    // 유도 경로 중(관측 콘 줄 따라가기, 복귀 방향 유지)이면 차선이 다시 보여도 복귀를 서두르지 않는다.
-    // 차선 밖 회피(③) 자체까지 넣으면 늦게 보이는 콘에 복귀 경로의 속도 제한이 빠져 오히려 더 부딪혔다 (boundary_sim --hide-inner)
-    const auto guided_now = [&] { return planner_.following() || planner_.return_hold() != 0; };
+    // 차선 이탈 중 나간 쪽 콘 줄에 붙어 가는 동안은 차선이 둘 다 보여도 이탈 방향을 풀지 않는다 (차선 쪽에 아직 안 보인 콘)
     if (boundary_pose && !pin && blind.empty()) {
-      boundary_return_.set_guided(guided_now());
+      boundary_return_.set_guided(planner_.hugging());
       const double return_start = now_sec();
       std::vector<Vec2> approach;
       approach.reserve(plan_.path_local.size());
@@ -517,32 +507,20 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     const bool use_corrected = boundary_pose && boundary.corrected && boundary.corrected->valid;
     const PlanResult previous_plan = plan_;
     const Pose2 previous_pose = plan_pose_;
-    // 관측 콘 줄 따라가기용: 계획에 넘기는 콘이 최근 검출에 실제로 보였는지 (기억 방식 0 = 마지막 검출 시각, 3 = 전부 이번 검출)
-    std::vector<char> seen;
-    if (s_.planner.follow_observed) {
-      if (s_.memory_mode == 0) {
-        for (const auto & tr : memory_.tracks())
-          if (memory_.confirmed(tr)) seen.push_back(lane_.capture_time - tr.last_seen <= s_.planner.follow_seen_sec ? 1 : 0);
-      } else if (s_.memory_mode == 3) {
-        seen.assign(memory_cones, 1);
-      }
-      if (seen.size() != memory_cones) seen.clear();
-      else seen.resize(cones.size(), 0);   // 다시 넣은 지나친 콘은 이번에 보인 콘이 아님
-    }
     plan_ = planner_.plan(use_corrected ? *boundary.corrected : lane_, cones, use_corrected ? *boundary_pose : pose_lane,
-                          speed_, steer_.angle(), pin, commit ? &blind : nullptr, seen.empty() ? nullptr : &seen);
+                          speed_, steer_.angle(), pin, commit ? &blind : nullptr);
     plan_pose_ = use_corrected ? *boundary_pose : pose_lane;
     if (use_corrected) shown_lane_.emplace(*boundary.corrected, *boundary_pose);
     else shown_lane_.reset();
     double plan_time = use_corrected ? lane.capture_time : lane_.capture_time;
     if (use_corrected) last_lane_t_ = now;
     double compute_ms = plan_.compute_ms;
-    // 차선 복귀 경로는 매 프레임 새 플래너로 계산해 콘 줄 따라가기·복귀 방향 유지 상태가 없다. 유도 경로가 아직 끝나지 않았으면
-    // 버리고, 보정한 차선으로 계획한 기본 경로(콘 줄이 끝난 뒤 복귀)를 쓴다
-    if (corrected_plan && guided_now()) {
+    // 중앙선 복귀 경로는 차가 중앙선 쪽으로 가까워지는 중이고, 나간 쪽 콘 줄(회피)이 끝났을 때만 쓴다.
+    // 그 전에는 보정한 차선으로 계획한 기본 경로(줄에 붙어 가기 → 줄이 끝나면 복귀)를 쓴다
+    if (corrected_plan && boundary.side && (planner_.hugging() || !boundary.approaching)) {
       compute_ms += corrected_plan->compute_ms;
       corrected_plan.reset();
-      boundary.decision = "guided";
+      boundary.decision = planner_.hugging() ? "guided" : "hold";
     }
     if (corrected_plan) {
       compute_ms += corrected_plan->compute_ms;

@@ -126,97 +126,29 @@ TEST(cones_beyond_reference_end_do_not_block_the_lane) {   // 짧게 잘린 중�
   CHECK(old.plan(lane, {{0.75, 0.0}}, {0, 0, 0}, 1.0, 0.0).mode != PlanMode::Center);
 }
 
-TEST(free_side_clearance_hugs_the_cone_on_the_avoiding_side) {   // ③ 방향 기준 여유: 피하는 쪽(바깥) 콘에 붙고 안쪽 장애물에서 멀어진다
-  PlannerParams p;
-  p.free_soft_clearance = 0.05;
-  // 차선과 왼쪽 바깥을 막는 벽 + 오른쪽 바깥 콘: 오른쪽 틈(0.52 m)으로만 지나갈 수 있다
-  std::vector<Vec2> cones{{1.5, -0.85}};
-  for (double l = -0.20; l <= 1.01; l += 0.15) cones.push_back({1.5, l});
-  auto lateral_at = [](const PlanResult & r, double x) {
-    for (std::size_t i = 1; i < r.path_local.size(); ++i)
-      if (r.path_local[i].x >= x) return r.path_local[i].y;
-    return 0.0;
-  };
-  AvoidancePlanner off(p, ControlParams{});
-  const auto a = off.plan(straight_lane(), cones, {0, 0, 0}, 1.0, 0.0);
-  p.side_clearance = true;
-  AvoidancePlanner on(p, ControlParams{});
-  const auto b = on.plan(straight_lane(), cones, {0, 0, 0}, 1.0, 0.0);
-  CHECK(a.mode == PlanMode::Free && b.mode == PlanMode::Free);
-  CHECK(on.free_side() == -1);
-  CHECK(b.side.side == -1 && b.side.source == 3 && !b.side.flipped);   // 판단 기록: 1차 경로가 오른쪽으로 벗어남
-  CHECK(b.side.cone_class.size() == cones.size() && b.side.cone_class[0] == 1);   // 오른쪽 바깥 콘 = 붙을 기준
-  CHECK(b.side.cone_class[1] == 2 && !b.side.first_path.empty());                // 차선을 막는 벽 = 멀리할 콘
-  CHECK(a.side.side == 0 && a.side.cone_class.empty());                           // 끄면 기록 없음
-  CHECK(lateral_at(b, 1.5) < lateral_at(a, 1.5) - 0.01);   // 바깥(오른쪽) 콘 쪽으로
-  CHECK(lateral_at(b, 1.5) > -0.85 + 0.065 + 0.15);        // 그래도 바깥 콘과 겹치지 않음
-  const auto c = on.plan(straight_lane(), {}, {0, 0, 0}, 1.0, 0.0);   // 콘이 없어 ③을 벗어나면 방향 기억을 푼다
-  CHECK(c.mode == PlanMode::Center && on.free_side() == 0);
-}
-
-TEST(return_hold_keeps_the_side_and_widens_the_passed_cones) {   // 복귀 방향 유지: ③ 뒤 ①②에서도 반대쪽 콘을 넓게
-  PlannerParams p;
-  p.free_soft_clearance = 0.05;
-  p.side_clearance = true;
-  std::vector<Vec2> wall{{1.5, -0.85}};
-  for (double l = -0.20; l <= 1.01; l += 0.15) wall.push_back({1.5, l});
-  const std::vector<Vec2> passed{{1.0, 0.24}};   // 복귀 중 왼쪽(지나치는) 콘: ③에서도 보여 안쪽으로 분류된다
-  wall.push_back(passed[0]);
-  auto lateral_at = [](const PlanResult & r, double x) {
-    for (std::size_t i = 1; i < r.path_local.size(); ++i)
-      if (r.path_local[i].x >= x) return r.path_local[i].y;
-    return 0.0;
-  };
-  AvoidancePlanner plain(p, ControlParams{});
-  CHECK(plain.plan(straight_lane(), wall, {0, 0, 0}, 1.0, 0.0).mode == PlanMode::Free);
-  const auto a = plain.plan(straight_lane(), passed, {0, 0, 0}, 1.0, 0.0);
-  CHECK(a.mode == PlanMode::Lane && plain.free_side() == 0 && plain.return_hold() == 0 && a.side.source == 0);   // 끄면 그대로
-  p.return_hold_distance = 0.5;
-  p.return_soft_clearance = 0.12;
-  AvoidancePlanner hold(p, ControlParams{});
-  const auto f = hold.plan(straight_lane(), wall, {0, 0, 0}, 1.0, 0.0);
-  CHECK(f.mode == PlanMode::Free && hold.free_side() == -1 && f.side.cone_class.back() == 2);
-  CHECK(hold.passed_cones().size() >= 1);
-  const auto b = hold.plan(straight_lane(), passed, {0, 0, 0}, 1.0, 0.0);
-  CHECK(b.mode == PlanMode::Lane && hold.return_hold() == -1 && hold.free_side() == -1);
-  CHECK(b.side.source == 4 && b.side.side == -1 && b.side.cone_class.size() == 1 && b.side.cone_class[0] == 2);
-  CHECK(lateral_at(b, 1.0) < lateral_at(a, 1.0) - 0.01);   // 지나치는(왼쪽) 콘에서 더 멀리
-  const auto c = hold.plan(straight_lane(), {}, {1.0, 0, 0}, 1.0, 0.0);   // 0.5 m 넘게 가고 옆에 콘이 없으면 푼다
-  CHECK(c.mode == PlanMode::Center && hold.return_hold() == 0 && hold.free_side() == 0 && hold.passed_cones().empty());
-}
-
-TEST(follow_observed_row_instead_of_returning_to_center) {   // 관측 콘 줄 따라가기: 보인 바깥 콘 줄이 이어지면 중앙선 복귀 안 함
+TEST(departed_car_hugs_the_row_on_its_side_until_the_row_ends) {   // 차선 이탈 중: 나간 쪽 콘 줄에 붙어 가고, 줄이 끝나야 복귀
   LaneObservation lane;   // 차가 차선 중앙에서 오른쪽으로 0.40 나가 있다 (중앙선 = 차량 좌표 y +0.40)
   for (double x = 0.0; x <= 3.0 + 1e-9; x += 0.05) { lane.path.push_back({x, 0.40}); lane.center.push_back({x, 0.40}); }
   lane.valid = true;
-  std::vector<Vec2> row;   // 오른쪽 바깥 콘 줄 (l = -0.75)
-  for (double x = 0.3; x <= 3.0 + 1e-9; x += 0.3) row.push_back({x, -0.35});
-  std::vector<Vec2> blocked = row;   // 차선 쪽을 막는 벽 (l ≥ -0.25): 처음엔 ③으로만 지나갈 수 있다
-  for (double l = -0.25; l <= 1.01; l += 0.15) blocked.push_back({1.2, l + 0.40 - 0.0});
+  std::vector<Vec2> row;   // 오른쪽 바깥 콘 줄 (차 옆부터 앞으로)
+  for (double x = -0.3; x <= 3.0 + 1e-9; x += 0.3) row.push_back({x, -0.35});
   auto lateral_at = [](const PlanResult & r, double x) {
     for (std::size_t i = 1; i < r.path_local.size(); ++i)
       if (r.path_local[i].x >= x) return r.path_local[i].y;
     return 0.0;
   };
-  PlannerParams p;
-  p.side_clearance = true;
+  PlannerParams p;   // 차량 설정(auto_drive.yaml)의 ③ 값
+  p.free_soft_clearance = 0.05;
+  p.w_lane_linear_free = 1;
+  AvoidancePlanner hug(p, ControlParams{});
+  const auto b = hug.plan(lane, row, {0, 0, 0}, 1.0, 0.0);
+  CHECK(b.mode == PlanMode::Free && b.hugging && b.departed == -1 && hug.hugging());
+  const double target = -0.35 + p.cone_half + p.width / 2 + p.depart_hug_clearance;   // 줄에서 붙음 간격만큼 안쪽
+  CHECK_NEAR(lateral_at(b, 2.0), target, 0.06);
+  p.depart_hug = false;
   AvoidancePlanner plain(p, ControlParams{});
-  p.follow_observed = true;
-  p.follow_min_seen = 2;
-  p.follow_frames = 3;
-  AvoidancePlanner follow(p, ControlParams{});
-  const std::vector<char> seen_blocked(blocked.size(), 1), seen_row(row.size(), 1), unseen_row(row.size(), 0);
-  for (int k = 0; k < 3; ++k) {
-    const auto a = plain.plan(lane, blocked, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_blocked);
-    const auto b = follow.plan(lane, blocked, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_blocked);
-    CHECK(a.mode == PlanMode::Free && b.mode == PlanMode::Free && b.follow_seen >= 2);
-  }
-  CHECK(follow.following() && !plain.following());
-  const auto a = plain.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_row);   // 벽이 사라짐: 보통은 중앙선으로
-  const auto b = follow.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_row);
-  CHECK(a.mode != PlanMode::Free && lateral_at(a, 2.0) > 0.2);
-  CHECK(b.mode == PlanMode::Free && b.following && lateral_at(b, 2.0) < lateral_at(a, 2.0) - 0.1);   // 중앙선으로 돌아가지 않고 콘 줄 쪽
-  CHECK(lateral_at(b, 2.0) > -0.35 + 0.065 + 0.15);                               // 콘 줄과 겹치지 않음
-  for (int k = 0; k < 3; ++k) follow.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &unseen_row);   // 더 안 보이면 푼다
-  CHECK(!follow.following());
+  const auto a = plain.plan(lane, row, {0, 0, 0}, 1.0, 0.0);   // 끄면 중앙선으로 돌아간다
+  CHECK(!a.hugging && a.departed == 0 && lateral_at(a, 2.0) > 0.2);
+  const auto c = hug.plan(lane, {}, {0, 0, 0}, 1.0, 0.0);   // 줄이 끝나면(옆에 콘 없음) 복귀, 이탈 쪽은 차선 안에 들어올 때까지 기억
+  CHECK(!c.hugging && !hug.hugging() && c.departed == -1 && lateral_at(c, 2.0) > 0.2);
 }

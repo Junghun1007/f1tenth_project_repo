@@ -89,10 +89,10 @@ ros2 launch vehicle_bringup auto_drive.launch.py \
 - 웹 화면의 차선은 고친 차선이 있으면 그것(계획에 넘긴 차선)을 그립니다. 검출기 원본 라벨은
   차선 밖에서 바뀌어 보여, 계획은 그대로인데 화면의 차선만 점프하는 것처럼 보였습니다.
 
-- 유도 경로 중에는 차선이 둘 다 보여도 복귀하지 않습니다. 관측 콘 줄을 따라가는 중이거나 복귀 방향 유지 중
-  (지나친 콘이 아직 차 옆)이면 복귀 후보를 버리고 기본 플래너 경로를 쓰며, 이탈 방향도 풀지 않습니다
-  (`boundary_return_decision` = `guided`). 차선 쪽 콘이 아직 안 보였는데 차선이 보인다고 꺾으면 그 콘에 부딪힙니다.
-  플래너가 기억한 지나친 콘은 콘 기억에서 지워져도 계획에 다시 넣습니다.
+- 차선 이탈 중(`plan.depart_hug`)에는 플래너가 나간 쪽 콘 줄에 붙어 가며, 그동안은 차선이 둘 다 보여도 복귀하지 않고
+  이탈 방향도 풀지 않습니다(`boundary_return_decision` = `guided`). 나간 쪽 차선 관측과 도로 기억은 이탈이 끝날 때까지
+  오도메트리로 유지합니다. 줄이 끝난 뒤에는 중앙선과의 거리가 이탈 중 가장 먼 값보다 0.03 m 넘게 가까워질 때만
+  복귀하고, 그 전에는 기본 플래너 경로를 씁니다(`hold`).
 
 boundary_return과 관계없이, 새 경로가 0.3 m보다 짧아 따라갈 수 없으면(코너에서 잘린 차선 등)
 직전 경로가 앞에 남아 있는 동안 최대 0.5 s 그대로 씁니다. 예전에는 이때 목표 속도가 0이 되어
@@ -103,12 +103,16 @@ boundary_return과 관계없이, 새 경로가 0.3 m보다 짧아 따라갈 수 
 `REPLAY_CONE_SHIFT="dx dy"`로 콘 위치를 옮겨 볼 수 있습니다.
 
 폐루프 시뮬레이션: `boundary_sim <params.yaml 폴더> side offset ramp hold start curvature gap seed
-[--speed v] [--drop p] [--trace 파일]`. 가상 도로에 콘 통로(유도 경로)를 놓고,
+[--speed v] [--drop p] [--trace 파일]`, 또는 주행 녹화의 구간으로
+`boundary_sim --log <녹화 폴더> t_from t_to seed [--end x,y] [--drop-recorded-overlap] [--set key=value]`. 가상 도로에 콘 통로(유도 경로)를 놓고,
 카메라에 보이는 차선·콘(앞 콘에 가림, 놓침, 잡음)만으로 같은 순서로 계획해 실제 조향 법칙으로
 따라갑니다. 차선이 하나만 보이면 검출기처럼 차 기준 위치로 라벨을 붙입니다. 출력은 계획 차선이
 실제 차선과 0.3 m 넘게 어긋난 프레임(`wrong`, 경계 판정이 있던 프레임은 `wrongE`), 점프, 콘 충돌,
 멈춤, 복귀 여부입니다. `--hide-inner r`은 통로의 차선 쪽 콘을 r(m)보다 가까워질 때까지 못 보게 하고,
-`--no-guard`는 위의 유도 경로 복귀 막기를 끕니다. `SIM_HIT_DETAIL=1`이면 부딪힌 콘의 구간을 stderr에 적습니다.
+`--no-guard`는 위의 복귀 막기(`guided`/`hold`)를 끕니다.
+녹화 모드는 깨끗한 프레임의 차선 중앙값으로 도로를, 중거리(0.45 ~ 1.5 m) 검출을 모아 콘을 만들고, t_from의 녹화 자세에서
+출발해 t_to의 녹화 위치(또는 `--end`)를 지나면 끝냅니다. `--drop-recorded-overlap`은 녹화 차가 차체로 덮고 지나간
+(위치가 틀린) 콘을 뺍니다. `SIM_HIT_DETAIL=1`이면 부딪힌 콘의 구간을 stderr에 적습니다.
 
 활성 상태의 `frames.csv`에 `boundary_return_side`(왼쪽 1, 오른쪽 -1)와
 `boundary_return_decision`이 기록됩니다.

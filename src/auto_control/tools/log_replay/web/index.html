@@ -49,7 +49,7 @@ input[type=range] { flex:1; min-width:160px; }
 <aside>
   <h1>경로 비교 재생 <span style="color:var(--dim);font-weight:normal">· 현재 auto_control</span></h1>
   <select id="log"></select>
-  <h2>방향 기준 여유 (③ 차선 밖)</h2>
+  <h2>차선 이탈 중 붙어 가기 (c)</h2>
   <div id="cparams"></div>
   <details><summary>공통 회피 파라미터 (base·C 둘 다)</summary><div id="common"></div></details>
   <div class="controls" style="margin-top:10px">
@@ -61,11 +61,11 @@ input[type=range] { flex:1; min-width:160px; }
   <table id="summary"></table>
   <p class="status" style="font-size:11.5px">간격 = 계획 경로(제어기처럼 앞쪽 순 정렬, 앞 1.5 m)를 따라 차체 사각형을 놓았을 때 콘과 최소 거리(근사). 음수는 겹침.
   ③에서 피하는 방향이 있으면 바깥 콘 = 경로의 피하는 쪽 줄, 안쪽 콘 = 반대쪽 줄 (유도 경로 통로). 없으면 안쪽 = 경로와 차선 중앙 사이.</p>
-  <h2>유도 경로 판정 (방향 기준 · free 구간)</h2>
+  <h2>유도 경로 판정 (c · 차선 밖 구간)</h2>
   <div class="vlegend" id="vlegend"></div>
   <div id="episodes"></div>
-  <p class="status" style="font-size:11.5px">판정: 관측된(이번에 본) 붙을 기준 콘까지 차체 간격이 0 ~ 바깥 여유+0.04 m면 붙음, 더 멀면 안 붙음, 음수면 겹침.
-  붙을 기준 콘이 이번에 하나도 안 보였으면 기억 콘 기준, 경로 근처에 없으면 기준 없음. 근거: 나감 = 이미 차선 밖, 유지 = 직전 방향, 1차 = 1차 경로가 벗어나는 쪽.
+  <p class="status" style="font-size:11.5px">판정: 관측된(이번에 본) 나간 쪽 줄 콘까지 차체 간격이 0 ~ plan.depart_hug_clearance+0.04 m면 붙음, 더 멀면 안 붙음, 음수면 겹침.
+  줄 콘이 이번에 하나도 안 보였으면 기억 콘 기준, 경로 근처에 없으면 기준 없음. 근거: 줄에 붙음 = 나간 쪽 콘 줄 기준 경로, 줄 없음 = 이탈했지만 그쪽 줄을 못 찾음.
   벡터장은 그 자리에 차가 있을 때 플래너 비용이 줄어드는 좌우 방향(근사: 차체 방향 = 기준선, 매끄러움 항 제외). 화살표가 모이는 곳이 플래너가 가고 싶은 위치, ✕는 최소 여유 침범.</p>
 </aside>
 <main>
@@ -91,17 +91,17 @@ input[type=range] { flex:1; min-width:160px; }
 'use strict';
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const C_KEYS = ['plan.free_soft_clearance_outer', 'plan.free_soft_clearance_inner', 'plan.return_hold_distance', 'plan.return_soft_clearance', 'plan.return_keep_free', 'plan.follow_observed', 'plan.follow_min_seen', 'plan.follow_frames', 'plan.follow_margin', 'plan.follow_lane_weight', 'plan.follow_seen_sec'];   // plan.side_clearance는 base 끔·방향 기준 켬으로 고정
+const C_KEYS = ['plan.depart_hug_clearance'];   // plan.depart_hug는 base 끔·c 켬으로 고정
 const C_DEFAULT = {};
 const SHARED_FIRST = ['plan.free_soft_clearance', 'plan.free_hard_clearance', 'plan.w_offset_free', 'plan.w_lane_linear_free'];
 const LAYERS = [
-  ['recorded', '기록 경로', '--rec', true], ['base', '재계획 base (현재)', '--base', true], ['c', '재계획 방향 기준', '--c', true],
+  ['recorded', '기록 경로', '--rec', true], ['base', '재계획 base (현재)', '--base', true], ['c', '재계획 이탈 붙어 가기', '--c', true],
   ['lane', '차선', '--left', true], ['cones', '기억 콘 (채움 = 이번에 봄)', '--fresh', true], ['body', '차체', '--dim', true],
-  ['side', '피하는 방향 · 1차 경로', '--hug', true], ['classes', '콘 분류 고리 (초록 붙을 기준 · 빨강 멀리)', '--hug', true],
+  ['side', '이탈 방향', '--hug', true], ['classes', '콘 분류 고리 (초록 나간 쪽 줄 · 빨강 차선 쪽)', '--hug', true],
   ['field', '횡방향 힘 벡터장', '--warn', true], ['shift', '이동 화살표 (base → 방향)', '--c', false],
 ];
 const VERDICT = { hug: ['붙음', '--hug'], loose: ['안 붙음', '--warn'], memory: ['기억 콘 기준', '--mem'], none: ['기준 없음', '--old'], return: ['복귀 넓힘', '--c'], overlap: ['겹침', '--bad'] };
-const SOURCE = { 1: '나감', 2: '유지', 3: '1차', 4: '복귀 유지' };
+const SOURCE = { 1: '줄에 붙음', 2: '줄 없음' };
 const sideName = (x) => (x > 0 ? '왼쪽' : x < 0 ? '오른쪽' : '–');
 let logs = [], params = [], frames = [], index = 0, playing = false, last = 0;
 let view = 'car', zoom = 1, pan = [0, 0], drag = null;
@@ -149,7 +149,7 @@ async function loadParams() {
   params = j.params.filter((p) => p.section === '회피 계획');
   const by = Object.fromEntries(params.map((p) => [p.name, p]));
   for (const k of C_KEYS) if (by[k]) field(by[k], $('cparams'), C_DEFAULT[k] ?? by[k].value);
-  const shared = [...SHARED_FIRST.filter((k) => by[k]), ...params.map((p) => p.name).filter((k) => !SHARED_FIRST.includes(k) && !C_KEYS.includes(k) && k !== 'plan.side_clearance')];
+  const shared = [...SHARED_FIRST.filter((k) => by[k]), ...params.map((p) => p.name).filter((k) => !SHARED_FIRST.includes(k) && !C_KEYS.includes(k) && k !== 'plan.depart_hug')];
   for (const k of shared) field(by[k], $('common'), by[k].value);
 }
 
@@ -180,7 +180,7 @@ async function recalc() {
 
 const differs = (f) => JSON.stringify(f.base.path) !== JSON.stringify(f.c.path);
 function summarize() {
-  const rows = [['', 'base', '방향 기준']];
+  const rows = [['', 'base', 'c']];
   const count = (fn) => ['base', 'c'].map((v) => frames.filter((f) => fn(f[v])).length);
   const minOf = (k, onlyFree) => ['base', 'c'].map((v) => {
     const xs = frames.filter((f) => !onlyFree || f[v].mode === 'free').map((f) => f[v][k]).filter((x) => x != null);
@@ -196,8 +196,8 @@ function summarize() {
   rows.push(['겹침 프레임 · 바깥 콘', ...neg('gapOuter')]);
   const same = frames.filter((f) => f.recMode === f.base.mode).length;
   rows.push(['경로가 다른 프레임', '', frames.filter(differs).length]);
-  rows.push(['관측 콘 줄 따라감 프레임', frames.filter((f) => f.base.follow).length, frames.filter((f) => f.c.follow).length]);
-  rows.push(['복귀 방향 유지 프레임', frames.filter((f) => f.base.hold).length, frames.filter((f) => f.c.hold).length]);
+  rows.push(['줄에 붙어 감 프레임', frames.filter((f) => f.base.follow).length, frames.filter((f) => f.c.follow).length]);
+  rows.push(['복귀 보류 프레임', frames.filter((f) => f.base.hold).length, frames.filter((f) => f.c.hold).length]);
   rows.push(['기록 모드 = base', `${Math.round(100 * same / Math.max(1, frames.length))}%`, '']);
   $('summary').innerHTML = rows.map((r, i) => `<tr>${r.map((c) => i ? `<td class="mono">${c}</td>` : `<th>${c}</th>`).join('')}</tr>`).join('');
   episodes();
@@ -216,7 +216,7 @@ function episodes() {
   const all = Object.fromEntries(Object.keys(VERDICT).map((k) => [k, 0]));
   list.forEach((e) => e.js.forEach((j) => all[j.verdict]++));
   $('vlegend').innerHTML = Object.entries(VERDICT).map(([k, [n, c]]) => `<span><i style="background:${css(c)}"></i>${n} ${total ? Math.round(100 * all[k] / total) : 0}%</span>`).join('');
-  if (!list.length) { $('episodes').innerHTML = '<p class="status">방향 기준이 판단한 free 구간이 없습니다.</p>'; return; }
+  if (!list.length) { $('episodes').innerHTML = '<p class="status">c가 차선 밖에 나간 구간이 없습니다.</p>'; return; }
   const bar = (js) => `<div class="vbar">${Object.entries(VERDICT).map(([k, [, c]]) => { const n = js.filter((j) => j.verdict === k).length; return n ? `<span style="width:${100 * n / js.length}%;background:${css(c)}"></span>` : ''; }).join('')}</div>`;
   const rows = list.map((e) => {
     const js = e.js, flips = js.slice(1).filter((j, k) => j.side && js[k].side && j.side !== js[k].side).length + js.filter((j) => j.flipped).length;
@@ -289,7 +289,7 @@ function draw() {
   if (view === 'world') line(ctx, frames.map((q) => q.pose), P, '#3a4058', 1.5);
   if (layer.lane) { line(ctx, f.left, P, css('--left'), 2, [], 0.8); line(ctx, f.right, P, css('--right'), 2, [], 0.8); }
   const J = f.judge;
-  const soft = { 1: Number(inputs.get('plan.free_soft_clearance_outer')?.value) || 0.07, 2: Number(inputs.get('plan.free_soft_clearance_inner')?.value) || 0.09 };
+  const soft = { 1: Number(inputs.get('plan.depart_hug_clearance')?.value) || 0.06, 2: Number(inputs.get('plan.free_soft_clearance')?.value) || 0.05 };
   if (layer.cones) f.cones.forEach((q, i) => {
     const [a, b] = P(q), half = 0.065 * s, seen = f.seen?.[i];
     ctx.save(); ctx.lineWidth = 1.5;
@@ -319,7 +319,7 @@ function draw() {
   if (layer.base) line(ctx, f.base.path, P, css('--base'), 3.2, [], 0.85);
   if (layer.c) line(ctx, f.c.path, P, css('--c'), 2.2, [], 1);
   if (layer.body) body(ctx, P, f.pose, '#e3e7f2');
-  if (layer.shift && differs(f)) for (let i = 2; i < f.c.path.length; i += 3) {   // 같은 위치의 base 점에서 방향 기준 점으로
+  if (layer.shift && differs(f)) for (let i = 2; i < f.c.path.length; i += 3) {   // 같은 위치의 base 점에서 c 점으로
     const q = f.c.path[i];
     let best = null, bd = 1e9;
     for (const r of f.base.path) { const d = Math.hypot(r[0] - q[0], r[1] - q[1]); if (d < bd) { bd = d; best = r; } }
@@ -339,12 +339,12 @@ function draw() {
     }
   }
   const v = (k) => f[k];
-  const variant = (k, color) => `<div class="row"><span style="color:${css(color)}">${k === 'base' ? 'base' : '방향'}</span><span><b>${v(k).mode}</b> · ${v(k).source}${v(k).decision ? ' · ' + v(k).decision : ''}${v(k).ok ? '' : ' · <span style="color:var(--bad)">롤아웃 실패</span>'}${v(k).side ? ` · 피하는 쪽 ${v(k).side > 0 ? '왼쪽' : '오른쪽'}` : ''}${v(k).hold ? ' · <span style="color:var(--hug)">복귀 방향 유지</span>' : ''}${v(k).follow ? ' · <span style="color:var(--hug)">관측 콘 줄 따라감</span>' : ''}<br><span class="k">간격 안쪽</span> ${gap(v(k).gapInner)} <span class="k">바깥</span> ${gap(v(k).gapOuter)}</span></div>`;
+  const variant = (k, color) => `<div class="row"><span style="color:${css(color)}">${k === 'base' ? 'base' : 'c'}</span><span><b>${v(k).mode}</b> · ${v(k).source}${v(k).decision ? ' · ' + v(k).decision : ''}${v(k).ok ? '' : ' · <span style="color:var(--bad)">롤아웃 실패</span>'}${v(k).side ? ` · 이탈 ${v(k).side > 0 ? '왼쪽' : '오른쪽'}` : ''}${v(k).follow ? ' · <span style="color:var(--hug)">나간 쪽 줄에 붙어 감</span>' : ''}<br><span class="k">간격 안쪽</span> ${gap(v(k).gapInner)} <span class="k">바깥</span> ${gap(v(k).gapOuter)}</span></div>`;
   $('hud').innerHTML = `<div class="mono"><b>${(f.t - frames[0].t).toFixed(2)} s</b> <span class="k">#${index} · ${f.state} · ${fmt(f.speed, 2)} m/s</span></div>
     <div class="row"><span style="color:${css('--rec')}">기록</span><span>${f.recMode}${f.recDecision ? ' · ' + f.recDecision : ''}</span></div>
     ${variant('base', '--base')}${variant('c', '--c')}
     ${differs(f) ? '<div style="color:var(--c)">경로 차이 있음</div>' : '<div class="k">두 경로 같음</div>'}
-    ${J ? `<div class="row"><span style="color:${css(VERDICT[J.verdict][1])}">판정</span><span><b style="color:${css(VERDICT[J.verdict][1])}">${VERDICT[J.verdict][0]}</b> · 피하는 쪽 ${sideName(J.side)} (${SOURCE[J.source] ?? '–'})${J.flipped ? ' · <span style="color:var(--bad)">반대쪽으로 넘어가 보통 경로</span>' : ''}${J.sideOk ? '' : ' · <span style="color:var(--bad)">경로가 반대로 벗어남</span>'}<br><span class="k">붙을 기준 관측</span> ${J.outerSeen}/${J.outerN} · <span class="k">붙음 간격</span> ${gap(J.hug)} · <span class="k">반대쪽</span> ${gap(J.clear)}</span></div>` : ''}`;
+    ${J ? `<div class="row"><span style="color:${css(VERDICT[J.verdict][1])}">판정</span><span><b style="color:${css(VERDICT[J.verdict][1])}">${VERDICT[J.verdict][0]}</b> · 이탈 ${sideName(J.side)} (${SOURCE[J.source] ?? '–'})${J.flipped ? ' · <span style="color:var(--bad)">반대쪽으로 넘어가 보통 경로</span>' : ''}${J.sideOk ? '' : ' · <span style="color:var(--bad)">경로가 반대로 벗어남</span>'}<br><span class="k">붙을 기준 관측</span> ${J.outerSeen}/${J.outerN} · <span class="k">붙음 간격</span> ${gap(J.hug)} · <span class="k">반대쪽</span> ${gap(J.clear)}</span></div>` : ''}`;
   $('time').textContent = `${(f.t - frames[0].t).toFixed(2)} / ${(frames.at(-1).t - frames[0].t).toFixed(2)} s`;
   $('seek').value = index;
 }

@@ -4,11 +4,10 @@
 //
 // 프레임마다 ControlLoop::on_lane과 같은 순서(경계 관측 → 복귀 계획 → 기본 계획 → 따라갈 수 없으면 직전 경로 유지)를
 // 두 번 돌린다.
-//   base: 지금 차량과 같은 계획 (콘별 여유 없음)
-//   c:    방향 기준 여유를 켠 계획 (plan.side_clearance = 1). ③ 차선 밖에서 피하는 쪽 콘에 붙고 안쪽 콘과는 넓게
+//   base: 차선 이탈 중 붙어 가기를 끈 계획 (plan.depart_hug = 0)
+//   c:    차선 이탈 중 나간 쪽 콘 줄에 붙어 가는 계획 (plan.depart_hug = 1, 지금 차량 기본)
 //         (c.key=value가 이쪽에만 더해진다)
-// 방향 기준 계획이 ③ 차선 밖에서 방향 기준 여유를 쓴 프레임에는 판단 기록(피하는 방향, 콘 분류, 1차 경로),
-// 횡방향 힘 벡터장, 정책 판정(관측된 바깥 콘에 붙었는가)을 함께 낸다. 콘 관측 여부는 cone_obs.csv에서 가져온다.
+// c가 차선 밖에 나가 있는 프레임에는 정책 판정(관측된 나간 쪽 콘에 붙었는가)을 함께 낸다. 콘 관측 여부는 cone_obs.csv에서 가져온다.
 // 파라미터: 녹화 params.yaml → param_changes.csv(/auto_drive, 시각 순) → key=value. 출력: 프레임마다 JSON 한 줄.
 #include <algorithm>
 #include <cmath>
@@ -127,15 +126,14 @@ struct Variant {
     pp.wheelbase = 0.33;
     pp.max_steer_rad = 30.0 * M_PI / 180.0;
     pp.steer_rate_rad_s = s.steering_rate_rad_s;
-    pp.side_clearance = side;   // base = 끔, 방향 기준 = 켬 (녹화 설정과 상관없이 비교)
+    pp.depart_hug = side;   // base = 끔, c = 켬 (녹화 설정과 상관없이 비교)
     if (planner) planner->set_params(pp, s.control);
     else planner = std::make_unique<AvoidancePlanner>(pp, s.control);
   }
 };
 
 void step(Variant & v, const LaneObservation & lane, const LaneObservation & lane_, const Pose2 & lane_pose,
-          const Pose2 & pose, double speed, bool driving, bool boundary_on, const std::vector<Vec2> & cones,
-          const std::vector<char> * seen) {
+          const Pose2 & pose, double speed, bool driving, bool boundary_on, const std::vector<Vec2> & cones) {
   v.decision.clear();
   v.source = "none";
   const bool allow_boundary = boundary_on && driving;
@@ -147,6 +145,7 @@ void step(Variant & v, const LaneObservation & lane, const LaneObservation & lan
     std::vector<Vec2> approach;
     for (const auto & q : v.plan.path_local) approach.push_back(to_local(to_world(q, v.plan_pose), pose));
     const bool avoiding = v.plan.obstacle_active || v.plan.mode == PlanMode::Free;
+    v.boundary.set_guided(v.planner->hugging());
     br = v.boundary.observe(lane, pose, approach, avoiding, v.pp);
     const double decel = v.s.lon.mode == 2 ? v.s.lon.duty_only.planning_deceleration_mps2 : v.s.planning_decel;
     corrected = v.boundary.plan(br, cones, pose, speed, 0.0, v.pp, v.s.control, decel);
@@ -155,14 +154,17 @@ void step(Variant & v, const LaneObservation & lane, const LaneObservation & lan
   const bool use_corrected = allow_boundary && br.corrected && br.corrected->valid;
   const PlanResult previous = v.plan;
   const Pose2 previous_pose = v.plan_pose;
-  v.plan = v.planner->plan(use_corrected ? *br.corrected : lane_, cones, use_corrected ? pose : lane_pose, speed, 0.0,
-                           nullptr, nullptr, seen);
+  v.plan = v.planner->plan(use_corrected ? *br.corrected : lane_, cones, use_corrected ? pose : lane_pose, speed, 0.0);
   v.plan_pose = use_corrected ? pose : lane_pose;
   v.source = use_corrected ? "corrected" : "lane";
   const LaneObservation previous_lane = v.used_lane;
   const Pose2 previous_lane_pose = v.used_pose;
   v.used_lane = use_corrected ? *br.corrected : lane_;
   v.used_pose = v.plan_pose;
+  if (corrected && br.side && (v.planner->hugging() || !br.approaching)) {   // ControlLoop: 줄이 끝나고 가까워질 때만 복귀
+    corrected.reset();
+    v.decision = v.planner->hugging() ? "guided" : "hold";
+  }
   if (corrected) {
     v.plan = std::move(*corrected);
     v.plan_pose = pose;
@@ -259,7 +261,7 @@ public:
     std::stable_sort(rows_.begin(), rows_.end(), [](const Obs & a, const Obs & b) { return a.t < b.t; });
   }
   bool empty() const { return rows_.empty(); }
-  // window: 이 시간 안의 관측만 (판정은 kSeenSec, 계획의 관측 콘 줄 따라가기는 plan.follow_seen_sec)
+  // window: 이 시간 안의 관측만
   std::vector<int> seen(double t, const std::vector<Vec2> & cones, double window = kSeenSec) {
     while (next_ < rows_.size() && rows_[next_].t <= t) recent_.push_back(rows_[next_++]);
     while (!recent_.empty() && recent_.front().t < t - 1.0) recent_.erase(recent_.begin());
@@ -299,63 +301,6 @@ Road road_of(const LaneObservation & lane, const PlannerParams & p) {
   r.s_end = std::min(p.s_max, r.f.arc.back());
   r.ok = true;
   return r;
-}
-
-// ③ 한 노드 비용 (frenet_dp와 같은 항, 단 차체 방향은 기준선과 나란하다고 근사 — 매끄러움·기울기·곡률 항 없음)
-// 최소 여유보다 가까우면 막힘(inf)
-double node_cost(const PlannerParams & p, double s, double l, double ld, const std::vector<Vec2> & csl,
-                 const std::vector<double> & soft) {
-  const double hl = p.length / 2, hw = p.width / 2, hc = p.cone_half;
-  const double center_off = p.length / 2 - p.rear_overhang - p.wheelbase;
-  const double cx = s + center_off, cy = l;
-  double c = 0, gmin = INFINITY, pen = 0;
-  for (std::size_t j = 0; j < csl.size(); ++j) {
-    if (csl[j].x < s - 0.8 || csl[j].x > s + 0.4) continue;
-    const double lx = std::abs(csl[j].x - cx) - hl, ly = std::abs(csl[j].y - cy) - hw;
-    double g = (lx > 0 || ly > 0) ? std::hypot(std::max(lx, 0.0), std::max(ly, 0.0)) : std::max(lx, ly);
-    g -= hc;
-    const double e = std::max(0.0, soft[j] - g);
-    pen += e * e;
-    gmin = std::min(gmin, g);
-  }
-  if (gmin < p.free_hard_clearance) return INFINITY;
-  c += p.w_obstacle * pen;
-  const double excess = std::max(0.0, std::abs(cy) + hw - p.lane_half);
-  const double q = std::min(excess, p.lane_quad_cap);
-  c += p.w_lane * q * q + p.w_lane_linear_free * excess;
-  c += p.w_offset_free * (l - ld) * (l - ld) * p.ds;
-  return c;
-}
-
-// 판단 기록이 있는 프레임의 횡방향 힘 벡터장: 격자점마다 −∂비용/∂l (기준선 법선 방향). 월드 좌표로
-struct Arrow { Vec2 at, dir; double force; bool blocked; };
-std::vector<Arrow> force_field(const Variant & v, const std::vector<Vec2> & cones, const PlanResult & plan) {
-  std::vector<Arrow> out;
-  const auto road = road_of(v.used_lane, v.pp);
-  if (!road.ok || plan.side.cone_class.size() != cones.size()) return out;
-  std::vector<Vec2> csl;
-  std::vector<double> soft;
-  for (std::size_t i = 0; i < cones.size(); ++i) {
-    if (plan.side.cone_class[i] == 0) continue;
-    csl.push_back(project_sl(to_local(cones[i], v.used_pose), road.f));
-    soft.push_back(plan.side.cone_class[i] == 1 ? v.pp.free_soft_clearance_outer : v.pp.free_soft_clearance_inner);
-  }
-  const double h = 0.01;
-  for (double s = 0.2; s <= road.s_end + 1e-9; s += 0.2) {
-    const double ld = road.l_des.s.empty() ? 0.0 : interp(s, road.l_des.s, road.l_des.l);
-    for (double l = -0.8; l <= 0.8 + 1e-9; l += 0.1) {
-      const double c0 = node_cost(v.pp, s, l, ld, csl, soft);
-      const double cp = node_cost(v.pp, s, l + h, ld, csl, soft), cm = node_cost(v.pp, s, l - h, ld, csl, soft);
-      const Vec2 a = to_world(from_frenet(s, l, road.f), v.used_pose), b = to_world(from_frenet(s, l + h, road.f), v.used_pose);
-      const double n = std::max(1e-9, std::hypot(b.x - a.x, b.y - a.y));
-      Arrow arrow{a, {(b.x - a.x) / n, (b.y - a.y) / n}, 0.0, !std::isfinite(c0)};
-      if (std::isfinite(cp) && std::isfinite(cm)) arrow.force = -(cp - cm) / (2 * h);
-      else if (std::isfinite(cp)) arrow.force = 1e3;    // 아래쪽이 막힘 → 위로
-      else if (std::isfinite(cm)) arrow.force = -1e3;   // 위쪽이 막힘 → 아래로
-      out.push_back(arrow);
-    }
-  }
-  return out;
 }
 
 // 차량 좌표 점열의 x에서 y (x 순 정렬, 끝값 고정)
@@ -405,7 +350,7 @@ void put_variant(std::ostream & o, const Variant & v, const std::vector<Vec2> & 
   split_cones(path, center_local, cones, pose, side, inner, outer);
   o << "{\"mode\":\"" << plan_mode_name(v.plan.mode) << "\",\"ok\":" << (v.plan.rollout_ok ? 1 : 0)
     << ",\"active\":" << (v.plan.obstacle_active ? 1 : 0) << ",\"source\":\"" << v.source << "\",\"decision\":\""
-    << esc(v.decision) << "\",\"side\":" << v.planner->free_side() << ",\"hold\":" << v.planner->return_hold() << ",\"follow\":" << (v.plan.following ? 1 : 0) << ",\"gapInner\":";
+    << esc(v.decision) << "\",\"side\":" << v.plan.departed << ",\"hold\":" << (v.planner->hugging() ? 1 : 0) << ",\"follow\":" << (v.plan.hugging ? 1 : 0) << ",\"gapInner\":";
   put(o, footprint_gap(path, inner, v.pp, pose));
   o << ",\"gapOuter\":";
   put(o, footprint_gap(path, outer, v.pp, pose));
@@ -414,72 +359,42 @@ void put_variant(std::ostream & o, const Variant & v, const std::vector<Vec2> & 
   o << '}';
 }
 
-// 정책 판정: 유도 경로 구간에서 차선을 벗어날 때 관측된 바깥 콘에 붙는가
-//   붙음 = 관측된 붙을 기준 콘까지 차체 간격이 0 ~ (바깥 여유 + 0.04), 안 붙음 = 그보다 멂, 겹침 = 음수,
-//   기억 콘 기준 = 붙을 기준 콘이 있지만 이번에 하나도 안 보임, 기준 없음 = 경로 근처에 붙을 기준 콘이 없음
+// 정책 판정: 차선 밖에 나가 있을 때 관측된 나간 쪽 콘에 붙는가
+//   붙음 = 관측된 나간 쪽 콘까지 차체 간격이 0 ~ (붙음 간격 + 0.04), 안 붙음 = 그보다 멂, 겹침 = 음수,
+//   기억 콘 기준 = 나간 쪽 콘이 있지만 이번에 하나도 안 보임, 기준 없음 = 경로 근처에 나간 쪽 콘이 없음
 void put_judge(std::ostream & o, const Variant & v, const std::vector<Vec2> & cones, const std::vector<int> & seen,
                const Pose2 & pose) {
-  const auto & d = v.plan.side;
-  const bool ret = d.source == 4;   // ①② 복귀 방향 유지: 반대쪽(지나치는) 콘 간격만 본다
-  if ((v.plan.mode != PlanMode::Free && !ret) || d.cone_class.size() != cones.size() || (d.side == 0 && !d.flipped)) {
+  const int side = v.plan.departed;
+  if (!side) {
     o << "null";
     return;
   }
   const auto path = world_path(v);
-  std::vector<Vec2> outer_seen, inner;
-  int outer_n = 0, outer_seen_n = 0;
+  std::vector<Vec2> outer, inner;
+  split_cones(path, {}, cones, pose, side, inner, outer);
+  std::vector<int> cls(cones.size(), 0);
+  std::vector<Vec2> outer_seen;
+  int outer_seen_n = 0;
   for (std::size_t i = 0; i < cones.size(); ++i) {
-    const auto l = to_local(cones[i], pose);
-    if (l.x < -0.6 || l.x > 1.8) continue;
-    if (d.cone_class[i] == 1) {
-      ++outer_n;
-      if (seen[i]) { ++outer_seen_n; outer_seen.push_back(cones[i]); }
-    } else if (d.cone_class[i] == 2) {
-      inner.push_back(cones[i]);
-    }
+    for (const auto & q : outer) if (q.x == cones[i].x && q.y == cones[i].y) cls[i] = 1;
+    for (const auto & q : inner) if (q.x == cones[i].x && q.y == cones[i].y) cls[i] = 2;
+    if (cls[i] == 1 && i < seen.size() && seen[i]) { ++outer_seen_n; outer_seen.push_back(cones[i]); }
   }
   const double hug = footprint_gap(path, outer_seen, v.pp, pose), clear = footprint_gap(path, inner, v.pp, pose);
-  // 최종 경로가 기준선에서 가장 크게 벗어난 쪽이 피하는 방향과 같은가
-  bool side_ok = true;
-  const auto road = road_of(v.used_lane, v.pp);
-  if (road.ok && d.side != 0) {
-    double far = 0;
-    for (const auto & q : v.plan.path_local) {
-      const auto sl = project_sl(to_local(to_world(q, v.plan_pose), v.used_pose), road.f);
-      if (sl.x >= 0 && std::abs(sl.y) > std::abs(far)) far = sl.y;
-    }
-    side_ok = far * d.side >= 0;
-  }
   std::string verdict;
-  if (ret) verdict = std::isfinite(clear) && clear < 0 ? "overlap" : "return";
-  else if (std::isfinite(hug) && hug < 0) verdict = "overlap";
-  else if (outer_n > 0 && outer_seen_n == 0) verdict = "memory";
+  if ((std::isfinite(hug) && hug < 0) || (std::isfinite(clear) && clear < 0)) verdict = "overlap";
+  else if (!outer.empty() && outer_seen_n == 0) verdict = "memory";
   else if (!std::isfinite(hug) || hug > 0.3) verdict = "none";
-  else if (hug > v.pp.free_soft_clearance_outer + 0.04) verdict = "loose";
+  else if (hug > v.pp.depart_hug_clearance + 0.04) verdict = "loose";
   else verdict = "hug";
-  o << "{\"side\":" << d.side << ",\"source\":" << d.source << ",\"flipped\":" << (d.flipped ? 1 : 0)
-    << ",\"sideOk\":" << (side_ok ? 1 : 0) << ",\"outerN\":" << outer_n << ",\"outerSeen\":" << outer_seen_n
-    << ",\"hug\":";
+  o << "{\"side\":" << side << ",\"source\":" << (v.plan.hugging ? 1 : 2) << ",\"flipped\":0,\"sideOk\":1,\"outerN\":"
+    << outer.size() << ",\"outerSeen\":" << outer_seen_n << ",\"hug\":";
   put(o, hug);
   o << ",\"clear\":";
   put(o, clear);
   o << ",\"verdict\":\"" << verdict << "\",\"cls\":[";
-  for (std::size_t i = 0; i < d.cone_class.size(); ++i) o << (i ? "," : "") << d.cone_class[i];
-  o << "],\"first\":";
-  std::vector<Vec2> first;
-  for (const auto & q : d.first_path) first.push_back(to_world(q, v.plan_pose));
-  put_pts(o, first);
-  o << ",\"field\":[";
-  const auto field = ret ? std::vector<Arrow>{} : force_field(v, cones, v.plan);
-  for (std::size_t i = 0; i < field.size(); ++i) {
-    const auto & a = field[i];
-    if (i) o << ',';
-    o << '[';
-    put(o, a.at.x, 3); o << ','; put(o, a.at.y, 3); o << ',';
-    put(o, a.dir.x, 3); o << ','; put(o, a.dir.y, 3); o << ',';
-    put(o, std::clamp(a.force, -1e3, 1e3), 2); o << ',' << (a.blocked ? 1 : 0) << ']';
-  }
-  o << "]}";
+  for (std::size_t i = 0; i < cls.size(); ++i) o << (i ? "," : "") << cls[i];
+  o << "],\"first\":[],\"field\":[]}";
 }
 
 }  // namespace
@@ -569,16 +484,8 @@ int main(int argc, char ** argv) {
       lane_ = lane;
       lane_pose = pose;
     }
-    // 차량처럼 계획에 '보인 콘'을 넘긴다 (관측 콘 줄 따라가기가 켜진 변형만 씀)
-    const auto plan_seen_of = [&](const Variant & v) {
-      std::vector<char> out;
-      if (!v.pp.follow_observed || seen_from.empty()) return out;
-      for (int x : seen_from.seen(t, cones, v.pp.follow_seen_sec)) out.push_back(char(x));
-      return out;
-    };
-    const auto base_seen = plan_seen_of(base), c_seen = plan_seen_of(cv);
-    step(base, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones, base_seen.empty() ? nullptr : &base_seen);
-    step(cv, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones, c_seen.empty() ? nullptr : &c_seen);
+    step(base, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones);
+    step(cv, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones);
     std::vector<Vec2> center_local;   // 최근 차선 중앙선을 지금 자세 기준으로
     for (const auto & q : lane_.center.size() >= 2 ? lane_.center : lane_.path) center_local.push_back(to_local(to_world(q, lane_pose), pose));
 
@@ -611,9 +518,9 @@ int main(int argc, char ** argv) {
     o << ",\"recorded\":";
     put_pts(o, recorded);
     o << ",\"base\":";
-    put_variant(o, base, center_local, cones, pose, cv.planner->free_side());   // 두 계획 모두 방향 기준의 피하는 방향으로 나눈다
+    put_variant(o, base, center_local, cones, pose, cv.plan.departed);   // 두 계획 모두 c의 이탈 방향으로 나눈다
     o << ",\"c\":";
-    put_variant(o, cv, center_local, cones, pose, cv.planner->free_side());
+    put_variant(o, cv, center_local, cones, pose, cv.plan.departed);
     o << ",\"judge\":";
     put_judge(o, cv, cones, seen, pose);
     o << "}\n";

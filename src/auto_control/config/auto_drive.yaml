@@ -78,18 +78,8 @@
     plan.relaxed_soft_clearance: 0.05   # ② 차선 안·여유 축소 권장 여유 (m)
     plan.free_hard_clearance: 0.02      # ③ 차선 밖 최소 여유 (m)
     plan.free_soft_clearance: 0.05      # ③ 차선 밖 권장 여유 (m). 바깥 콘에 붙어 돌도록 0.08→0.05
-    plan.side_clearance: 1               # ③ 방향 기준 여유 (0=끔 1=켬). 관측 콘 줄 따라가기에 필요해 기본 켬
-    plan.free_soft_clearance_outer: 0.05  # ③ 켰을 때: 피하는 쪽(바깥) 콘 권장 여유 (m)
-    plan.free_soft_clearance_inner: 0.09  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
-    plan.return_hold_distance: 0.3       # 복귀 방향 유지 거리 (m, 방향 기준 켰을 때, 0=끔). ③ 끝난 뒤 + 반대쪽 콘이 차 옆을 지날 때까지
-    plan.return_soft_clearance: 0.09     # 복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유 (m)
-    plan.return_keep_free: 0.2           # 복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리(m) 안이면 ③ 유지 (0=끔)
-    plan.follow_observed: 1              # 관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): 피하는 쪽 콘이 계속 보이면 중앙선 복귀 안 함
-    plan.follow_min_seen: 4              # 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'
-    plan.follow_frames: 5                # '보임'/'안 보임'이 이 프레임 이어지면 켜고/끔
-    plan.follow_margin: 0.10             # 따라갈 선 = 콘 줄에서 붙음 여유 + 이 값 (m)
-    plan.follow_lane_weight: 0.2         # 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만, 1=그대로)
-    plan.follow_seen_sec: 0.2            # 마지막 검출이 이 시간(s) 안인 콘만 '보인 콘' (기억 방식 0)
+    plan.depart_hug: 1                   # 차선 이탈 중 나간 쪽 콘 줄에 붙어 가기 (0=끔 1=켬). 줄이 끝날 때까지 중앙선 복귀를 미룸
+    plan.depart_hug_clearance: 0.06      # 붙어 갈 때 차체 옆 ↔ 나간 쪽 콘 목표 간격 (m)
     plan.vehicle_length_m: 0.50         # 계획에 쓰는 차체 길이, 실측해서 맞출 것 (m)
     plan.vehicle_width_m: 0.30          # 계획에 쓰는 차체 폭, 실측해서 맞출 것 (m)
     plan.vehicle_rear_overhang_m: 0.12  # 뒤 차축 → 뒤 범퍼 (m)
