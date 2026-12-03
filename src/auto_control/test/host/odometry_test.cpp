@@ -12,6 +12,18 @@ TEST(odometry_straight_line) {
   CHECK_NEAR(od.pose().y, 0.0, 1e-12);
 }
 
+TEST(odometry_integrates_the_rear_axle_arc_during_a_turn) {
+  constexpr double wheelbase = 0.33;
+  Odometry od(wheelbase);
+  od.reset({wheelbase, 0.0, 0.0});
+  od.update(1.0, 1.0, 1.0);
+  const auto front = od.pose();
+  CHECK_NEAR(front.x, std::sin(1.0) + wheelbase * std::cos(1.0), 1e-9);
+  CHECK_NEAR(front.y, 1.0 - std::cos(1.0) + wheelbase * std::sin(1.0), 1e-9);
+  CHECK_NEAR(front.yaw, 1.0, 1e-9);
+  CHECK_NEAR(od.distance(), 1.0, 1e-9);
+}
+
 TEST(odometry_pose_at_interpolates_and_rejects_out_of_range) {   // Review Focus 1
   Odometry od(0.33);
   od.reset({0, 0, 0});

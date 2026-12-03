@@ -170,6 +170,43 @@ TEST(stale_detection_is_dropped) {   // Review Focus 1
   CHECK(r.loop->dropped_detections() == 2);
 }
 
+TEST(out_of_order_imu_sample_does_not_change_the_gyro_bias_or_pose) {
+  Rig r(DriveMode::Detect);
+  r.loop->on_speed(0.0, r.t);
+  r.loop->on_yaw_rate(0.0, r.t);
+  r.loop->on_yaw_rate(10.0, r.t - 0.01);
+  CHECK_NEAR(r.loop->gyro_bias(), 0.0, 1e-9);
+
+  RecordFrame recorded;
+  r.loop->on_record = [&](const RecordFrame & frame) { recorded = frame; };
+  r.loop->set_recording(true);
+  r.t += 0.025;
+  r.loop->on_yaw_rate(0.0, r.t);
+  r.loop->on_lane(lane_at(r.t), r.t);
+  CHECK_NEAR(recorded.t, r.t, 1e-9);
+  CHECK_NEAR(recorded.pose.yaw, 0.0, 1e-9);
+}
+
+TEST(cone_log_reports_capture_time_when_the_depth_pose_is_unavailable) {
+  Rig r(DriveMode::Detect);
+  auto settings = r.loop->settings();
+  settings.obs_time_offset_s = 0.1;
+  r.loop->apply_settings(settings);
+  for (int k = 0; k < 5; ++k) r.step();
+  const double capture = r.t;
+  DetectionFrame det;
+  det.capture_time = capture;
+  det.depth_time = capture;
+  ConeObservation cone;
+  cone.center = {1.0, 0.0};
+  det.cones.push_back(cone);
+  double recorded_pose_time = -1.0;
+  r.loop->on_cone_log = [&](const std::vector<ConeLogRow> & rows) { recorded_pose_time = rows.front().t_pose; };
+  r.loop->on_detections(det);
+  r.step();
+  CHECK_NEAR(recorded_pose_time, capture, 1e-9);
+}
+
 TEST(cone_in_lane_triggers_avoidance_plan) {
   Rig r(DriveMode::Detect);
   for (int k = 0; k < 4; ++k) {

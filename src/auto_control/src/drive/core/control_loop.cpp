@@ -124,15 +124,18 @@ void ControlLoop::on_speed(double v, double t) {
   speed_ = lon_.speed();
   speed_atomic_.store(speed_, std::memory_order_relaxed);
   last_erpm_t_ = t;
-  last_erpm_atomic_.store(t, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lo(odom_m_);
   odom_speed_ = speed_;
+  odom_speed_t_ = t;
 }
 
 void ControlLoop::on_yaw_rate(double w, double t) {
+  if (!std::isfinite(w) || !std::isfinite(t)) return;
   std::lock_guard<std::mutex> lo(odom_m_);   // 주 락(m_)을 잡지 않는다
-  // 정지 중 영점 (semi_slam과 같은 방식: 시정수 약 2 s). 움직이는 동안은 마지막 값 유지
-  if (last_yaw_t_ >= 0 && std::abs(odom_speed_) < 0.02 && t - last_erpm_atomic_.load(std::memory_order_relaxed) < 0.5) {
+  if (last_yaw_t_ >= 0 && t <= last_yaw_t_) return;
+  // 샘플 시각 이전의 ERPM으로 정지가 확인된 경우에만 자이로 영점을 갱신한다.
+  const double erpm_age = t - odom_speed_t_;
+  if (last_yaw_t_ >= 0 && std::abs(odom_speed_) < 0.02 && erpm_age >= 0.0 && erpm_age < 0.5) {
     const double dt = std::clamp(t - last_yaw_t_, 0.0, 0.05), a = dt / (2.0 + dt);
     const double b = gyro_bias_init_ ? gyro_bias_.load(std::memory_order_relaxed) + a * (w - gyro_bias_.load(std::memory_order_relaxed)) : w;
     gyro_bias_.store(b, std::memory_order_relaxed);
@@ -343,9 +346,12 @@ void ControlLoop::integrate_detections() {
   DetectionFrame f = std::move(*pending_det_);
   pending_det_.reset();
   // 위치는 깊이 영상으로 계산하므로 차 자세도 깊이 촬영 시각으로 (RGB 시각과 최대 한 프레임 다름 → 회전 중 옆으로 어긋남)
-  const double t_pose = (f.depth_time > 0 ? f.depth_time : f.capture_time) + s_.obs_time_offset_s;
+  double t_pose = (f.depth_time > 0 ? f.depth_time : f.capture_time) + s_.obs_time_offset_s;
   auto pose = odom_pose_at(t_pose);
-  if (!pose) pose = odom_pose_at(f.capture_time);
+  if (!pose) {
+    t_pose = f.capture_time;
+    pose = odom_pose_at(t_pose);
+  }
   if (!pose) { ++dropped_; return; }   // 오도메트리 이력 밖(너무 오래됨·미래) → 위치를 믿을 수 없음
   if (!f.depth_valid) return;          // 깊이 없는 프레임은 관측으로 치지 않음 (기억 콘을 놓침으로 세지 않음)
   last_det_ = f;

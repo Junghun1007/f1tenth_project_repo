@@ -206,12 +206,12 @@ private:
   bool vesc_connected_{false};
   double last_erpm_t_{-1e9}, last_lane_t_{-1e9}, last_control_t_{-1}, last_request_t_{-1e9}, last_yaw_t_{-1};
   double speed_{0}, measured_speed_{0};
-  double odom_speed_{0};
+  double odom_speed_{0}, odom_speed_t_{-1e9};
   std::atomic<double> speed_atomic_{0.0};
   std::vector<Vec2> rec_cones_;   // 녹화용: 이번 계획에 쓴 콘 (녹화 중일 때만 채움)
   std::atomic<bool> recording_{false};
   // 자이로 영점: 정지 중(속도 ≈ 0, ERPM 신선) 요레이트 평균. 오도메트리에서 뺀다 (안 빼면 약 0.15°/s씩 방향이 돈다)
-  std::atomic<double> gyro_bias_{0.0}, last_erpm_atomic_{-1e9}, last_yaw_rate_{0.0};
+  std::atomic<double> gyro_bias_{0.0}, last_yaw_rate_{0.0};
   bool gyro_bias_init_{false};
   std::optional<DetectionFrame> pending_det_;
   std::uint64_t detector_generation_{0};

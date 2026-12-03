@@ -13,14 +13,18 @@ void Odometry::reset(const Pose2 & p, double t) {
 }
 
 void Odometry::update(double t, double v, double w) {
+  if (!hist_.empty() && t <= hist_.back().t) return;   // 시각이 뒤로 가면 이력에 넣지 않음
   const double dt = hist_.empty() ? 0.0 : t - hist_.back().t;
   if (dt > 0) {
-    rx_ += v * std::cos(psi_) * dt;
-    ry_ += v * std::sin(psi_) * dt;
-    psi_ += w * dt;
+    // 속도와 요레이트가 일정한 이 구간의 뒷차축 원호를 적분한다.
+    const double half_turn = w * dt / 2.0;
+    const double chord_scale = std::abs(half_turn) < 1e-6 ? 1.0 : std::sin(half_turn) / half_turn;
+    const double chord = v * dt * chord_scale;
+    rx_ += chord * std::cos(psi_ + half_turn);
+    ry_ += chord * std::sin(psi_ + half_turn);
+    psi_ += 2.0 * half_turn;
     dist_ += std::abs(v) * dt;
   }
-  if (!hist_.empty() && t <= hist_.back().t) return;   // 시각이 뒤로 가면 이력에 넣지 않음
   hist_.push_back({t, pose(), dist_});
   while (hist_.size() > 2 && hist_.front().t < t - history_) hist_.pop_front();
 }
