@@ -562,8 +562,14 @@ function applyLiteLayout() {
   $("litePanel").hidden = !on;
   if (on) { $("main").hidden = true; $("offNote").hidden = true; $("camPanel").hidden = true; }
   $("togPreview").disabled = on;
-  $("recGroup").hidden = on;   // 라이트 모드에서는 녹화도 끈다
   $("togBev").disabled = $("togCam").disabled = on || !$("togPreview").checked;
+}
+
+// 주행 녹화 버튼·상태 (일반·라이트 텔레메트리 모두 record 항목을 보낸다)
+function renderRecord(f) {
+  if (!f.record) return;
+  $("btnRec").disabled = f.record.active; $("btnRecStop").disabled = !f.record.active; $("recLabel").disabled = f.record.active; $("recPerf").disabled = f.record.active;
+  if (f.record.active) $("recStatus").textContent = `● 녹화 중 ${f.record.seconds.toFixed(0)} s · ${f.record.frames} 프레임${f.record.perf ? " · 퍼포먼스" : ""}`;
 }
 
 function render() {
@@ -571,7 +577,7 @@ function render() {
   if (!f) return;
   if (liteOn() || f.lite) {   // 라이트 데이터에는 프리뷰 항목이 없다
     applyLiteLayout();
-    if (f.lite) renderLite(f);
+    if (f.lite) { renderRecord(f); renderLite(f); }
     return;
   }
   const previewOn = $("togPreview").checked;
@@ -634,10 +640,7 @@ function render() {
   if (f.inspection?.attitude?.status === "PASS" && $("cameraResetStatus").textContent === "카메라 시작 보정 중") {
     $("cameraResetStatus").textContent = "카메라 시작 보정 완료";
   }
-  if (f.record) {
-    $("btnRec").disabled = f.record.active; $("btnRecStop").disabled = !f.record.active; $("recLabel").disabled = f.record.active; $("recPerf").disabled = f.record.active;
-    if (f.record.active) $("recStatus").textContent = `● 녹화 중 ${f.record.seconds.toFixed(0)} s · ${f.record.frames} 프레임${f.record.perf ? " · 퍼포먼스" : ""}`;
-  }
+  renderRecord(f);
   $("camPanel").hidden = !$("togCam").checked;
 
   const chips = Object.entries(f.readiness).map(([k, v]) => `<span class="chip ${v ? "ok" : ""}">${READY_LABEL[k] || k}</span>`).join("");
@@ -979,7 +982,6 @@ function bind() {
     if (on) for (const id of ["togBev", "togCam"]) if ($(id).checked) { $(id).checked = false; $(id).dispatchEvent(new Event("change")); }
     applyLiteLayout();
     if (DEMO) return;
-    if (on) post("/api/record/stop").then((r) => { if (r.ok) $("recStatus").textContent = "라이트 모드: 녹화 종료 · " + r.reason; });
     post("/api/view", viewSettings());
     openEvents();
   });

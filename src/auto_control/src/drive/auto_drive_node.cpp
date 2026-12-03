@@ -1175,9 +1175,11 @@ private:
       auto lite = loop_->telemetry(true, now);
       std::string j = acd::telemetry_lite_json(lite);
       if (!j.empty() && j.back() == '}') {
+        const std::string rec = record_status_json();   // 라이트 모드에서도 주행 녹화 버튼·상태 (status_m_ 밖에서)
         std::lock_guard<std::mutex> l(status_m_);
         j.pop_back();
-        j += ",\"handover\":\"" + json_escape(handover_mode_) + "\",\"joystick\":" + (now - last_joy_t_.load() < 1.0 ? "true" : "false") + "}";
+        j += ",\"handover\":\"" + json_escape(handover_mode_) + "\",\"joystick\":" + (now - last_joy_t_.load() < 1.0 ? "true" : "false");
+        j += ",\"record\":" + rec + "}";
       }
       web_->publish_telemetry(std::move(j), true);
     }
