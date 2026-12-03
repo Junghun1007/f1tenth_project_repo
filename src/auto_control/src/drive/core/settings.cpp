@@ -150,7 +150,7 @@ void register_params(ParamRegistry & r) {
   o("콘 기억", "memory.gate_radial_max", "거리 방향 게이트", "m", 0.02, 0.5, 0.17);
   o("콘 기억", "memory.gate_lateral", "옆 방향 게이트", "m", 0.01, 0.3, 0.06);
   o("콘 기억", "memory.merge_distance", "병합 거리", "m", 0.01, 0.3, 0.10);
-  o("콘 기억", "memory.confirm_hits", "확정 관측 횟수", "", 1, 20, 3);
+  o("콘 기억", "memory.confirm_hits", "확정 관측 횟수", "", 1, 20, 2);
   o("콘 기억", "memory.miss_delete", "놓침 삭제 횟수", "", 1, 50, 3);
   o("콘 기억", "memory.delete_behind", "뒤 삭제 거리", "m", 0, 1, 0.10);
   o("콘 기억", "memory.ghost_timeout_sec", "유령 기억 정리: 이 시간 동안 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)", "s", 0, 10, 2.0);
@@ -173,6 +173,12 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.free_soft_clearance_inner", "③ 방향 기준 켰을 때: 지나치는 안쪽 콘 권장 여유", "m", 0, 0.3, 0.09);
   o("회피 계획", "plan.return_hold_distance", "복귀 방향 유지 거리 (방향 기준 켰을 때, 0=끔): ③이 끝난 뒤 이만큼 + ③ 때 지나친 콘이 차 옆을 지날 때까지 피하던 방향 유지", "m", 0, 3, 0.0);
   o("회피 계획", "plan.return_soft_clearance", "복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유", "m", 0, 0.3, 0.09);
+  o("회피 계획", "plan.follow_observed", "관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): ③에서 피하는 쪽 콘이 계속 보이면 중앙선으로 복귀하지 않고 그 콘 줄을 따라감", "", 0, 1, 0.0);
+  o("회피 계획", "plan.follow_min_seen", "관측 콘 줄: 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'", "", 1, 6, 2);
+  o("회피 계획", "plan.follow_frames", "관측 콘 줄: '보임'이 이 프레임 이어지면 켜고, 안 보임이 이어지면 끔", "", 1, 30, 3);
+  o("회피 계획", "plan.follow_margin", "관측 콘 줄: 따라갈 선을 콘 줄에서 붙음 여유보다 이만큼 더 떨어뜨림", "m", 0, 0.3, 0.10);
+  o("회피 계획", "plan.follow_lane_weight", "관측 콘 줄: 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만 따름, 1=그대로)", "", 0, 1, 0.5);
+  o("회피 계획", "plan.follow_seen_sec", "관측 콘 줄: 마지막 검출이 이 시간 안인 콘만 '보인 콘' (기억 방식 0)", "s", 0.05, 1, 0.2);
   o("회피 계획", "plan.return_keep_free", "복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리 안에 있으면 ①②로 안 돌아가고 ③ 유지 (0=끔)", "m", 0, 2, 0.0);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
@@ -180,7 +186,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.lane_tolerance", "차선 안 허용 이탈 (수동 주행 녹화로 맞춤)", "m", 0, 0.1, 0.07);
   o("회피 계획", "plan.avoid_vehicles", "차량(트럭·세단)도 회피 (0=끔, 1=켬)", "", 0, 1, 1.0);
   o("회피 계획", "plan.activation_margin_m", "회피 계획을 켜는 범위 여유: 차가 지나갈 폭(차체 반폭 + 권장 여유 + 콘 반폭)에 더함", "m", 0, 0.5, 0.05);
-  o("회피 계획", "plan.free_max_excess", "차선 밖 회피 최대 이탈", "m", 0, 1, 0.45);
+  o("회피 계획", "plan.free_max_excess", "차선 밖 회피 최대 이탈", "m", 0, 1, 0.60);
   // 경로 모양 가중치 (예전엔 코드 고정). 수동 주행 녹화 6회를 다시 돌려 계획 경로가 사람 경로와 가장 비슷한 값으로 맞춤 (tools/fit_planner)
   o("회피 계획", "plan.w_obstacle", "콘 가까이 벌점 가중치 (권장 여유 안쪽을 얼마나 피할지)", "", 10, 40000, 400);
   o("회피 계획", "plan.w_offset", "기준 경로(중앙선)에서 벗어남 벌점 가중치", "", 0.1, 500, 20);
@@ -358,6 +364,12 @@ Settings settings_from(const ParamRegistry & r) {
   p.return_hold_distance = g("plan.return_hold_distance");
   p.return_soft_clearance = g("plan.return_soft_clearance");
   p.return_keep_free = g("plan.return_keep_free");
+  p.follow_observed = g("plan.follow_observed") > 0.5;
+  p.follow_min_seen = int(std::lround(g("plan.follow_min_seen")));
+  p.follow_frames = int(std::lround(g("plan.follow_frames")));
+  p.follow_seen_sec = g("plan.follow_seen_sec");
+  p.follow_margin = g("plan.follow_margin");
+  p.follow_lane_weight = g("plan.follow_lane_weight");
   p.lane_tolerance = g("plan.lane_tolerance");
   p.activation_margin = g("plan.activation_margin_m");
   p.w_obstacle = g("plan.w_obstacle");

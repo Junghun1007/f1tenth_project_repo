@@ -29,6 +29,8 @@ struct PlanResult {
   double speed_cap{std::numeric_limits<double>::infinity()};   // 롤아웃 실패 시 rollout_fail_speed
   double compute_ms{0};
   bool pinned{false};             // 고정 구간을 지킨 경로
+  bool following{false};          // 관측 콘 줄 따라가기로 계획함
+  int follow_seen{0};             // 이번 프레임에 보인 피하는 쪽(바깥) 콘 수 (앞쪽)
   SideDecision side;              // ③ 방향 기준 여유를 쓴 경우만 채움
 };
 
@@ -38,13 +40,16 @@ public:
   void set_params(const PlannerParams & p, const ControlParams & c) { p_ = p; c_ = c; }
   // lane: 그 자세에서의 차선 관측, cones_world: 확정 기억 콘(odom), pose: lane 촬영 시점 odom 자세
   // pin: 고정 구간 (기억 방식 2). 고정을 지키는 경로가 없으면 고정 없이, 화면 밖 콘(blind_world)까지 넣고 다시 계획한다
+  // cones_seen(있으면): cones_world 순서대로 최근 검출에 실제로 보였는지 (관측 콘 줄 따라가기에 씀)
   PlanResult plan(const LaneObservation & lane, const std::vector<Vec2> & cones_world, const Pose2 & pose,
-                  double speed, double steer, const LanePin * pin = nullptr, const std::vector<Vec2> * blind_world = nullptr);
-  void reset() { last_path_world_.clear(); free_side_ = 0; hold_side_ = 0; hold_travel_ = 0; hold_active_ = false; have_pose_ = false; passed_world_.clear(); }
+                  double speed, double steer, const LanePin * pin = nullptr, const std::vector<Vec2> * blind_world = nullptr,
+                  const std::vector<char> * cones_seen = nullptr);
+  void reset() { last_path_world_.clear(); free_side_ = 0; hold_side_ = 0; hold_travel_ = 0; hold_active_ = false; have_pose_ = false; passed_world_.clear(); follow_hit_ = follow_miss_ = 0; follow_active_ = false; }
   int free_side() const { return free_side_; }   // ③ 방향 기준 여유에서 지금 피하는 방향 (+1 왼쪽, -1 오른쪽, 0 없음)
   int return_hold() const { return hold_active_ ? hold_side_ : 0; }   // ③ 밖에서 유지 중인 복귀 방향 (0 = 없음)
   double return_travel() const { return hold_travel_; }
   const std::vector<Vec2> & passed_cones() const { return passed_world_; }
+  bool following() const { return follow_active_; }   // 관측 콘 줄 따라가기 중
 
 private:
   PlannerParams p_;
@@ -54,7 +59,9 @@ private:
   int hold_side_{0};   // 마지막 ③의 피하는 방향 (복귀 방향 유지용)
   double hold_travel_{0};   // ③이 끝난 뒤 간 거리 (m)
   bool hold_active_{false};
-  std::vector<Vec2> passed_world_;   // ③에서 지나친(안쪽) 콘 (odom). 복귀 방향 유지 중 이 콘만 넓게
+  std::vector<Vec2> passed_world_;
+  int follow_hit_{0}, follow_miss_{0};   // 피하는 쪽 콘이 보인/안 보인 연속 프레임 수
+  bool follow_active_{false};   // ③에서 지나친(안쪽) 콘 (odom). 복귀 방향 유지 중 이 콘만 넓게
   Pose2 last_pose_;
   bool have_pose_{false};
 };

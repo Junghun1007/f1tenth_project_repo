@@ -184,3 +184,39 @@ TEST(return_hold_keeps_the_side_and_widens_the_passed_cones) {   // 복귀 방�
   const auto c = hold.plan(straight_lane(), {}, {1.0, 0, 0}, 1.0, 0.0);   // 0.5 m 넘게 가고 옆에 콘이 없으면 푼다
   CHECK(c.mode == PlanMode::Center && hold.return_hold() == 0 && hold.free_side() == 0 && hold.passed_cones().empty());
 }
+
+TEST(follow_observed_row_instead_of_returning_to_center) {   // 관측 콘 줄 따라가기: 보인 바깥 콘 줄이 이어지면 중앙선 복귀 안 함
+  LaneObservation lane;   // 차가 차선 중앙에서 오른쪽으로 0.40 나가 있다 (중앙선 = 차량 좌표 y +0.40)
+  for (double x = 0.0; x <= 3.0 + 1e-9; x += 0.05) { lane.path.push_back({x, 0.40}); lane.center.push_back({x, 0.40}); }
+  lane.valid = true;
+  std::vector<Vec2> row;   // 오른쪽 바깥 콘 줄 (l = -0.75)
+  for (double x = 0.3; x <= 3.0 + 1e-9; x += 0.3) row.push_back({x, -0.35});
+  std::vector<Vec2> blocked = row;   // 차선 쪽을 막는 벽 (l ≥ -0.25): 처음엔 ③으로만 지나갈 수 있다
+  for (double l = -0.25; l <= 1.01; l += 0.15) blocked.push_back({1.2, l + 0.40 - 0.0});
+  auto lateral_at = [](const PlanResult & r, double x) {
+    for (std::size_t i = 1; i < r.path_local.size(); ++i)
+      if (r.path_local[i].x >= x) return r.path_local[i].y;
+    return 0.0;
+  };
+  PlannerParams p;
+  p.side_clearance = true;
+  AvoidancePlanner plain(p, ControlParams{});
+  p.follow_observed = true;
+  p.follow_min_seen = 2;
+  p.follow_frames = 3;
+  AvoidancePlanner follow(p, ControlParams{});
+  const std::vector<char> seen_blocked(blocked.size(), 1), seen_row(row.size(), 1), unseen_row(row.size(), 0);
+  for (int k = 0; k < 3; ++k) {
+    const auto a = plain.plan(lane, blocked, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_blocked);
+    const auto b = follow.plan(lane, blocked, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_blocked);
+    CHECK(a.mode == PlanMode::Free && b.mode == PlanMode::Free && b.follow_seen >= 2);
+  }
+  CHECK(follow.following() && !plain.following());
+  const auto a = plain.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_row);   // 벽이 사라짐: 보통은 중앙선으로
+  const auto b = follow.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &seen_row);
+  CHECK(a.mode != PlanMode::Free && lateral_at(a, 2.0) > 0.2);
+  CHECK(b.mode == PlanMode::Free && b.following && lateral_at(b, 2.0) < lateral_at(a, 2.0) - 0.1);   // 중앙선으로 돌아가지 않고 콘 줄 쪽
+  CHECK(lateral_at(b, 2.0) > -0.35 + 0.065 + 0.15);                               // 콘 줄과 겹치지 않음
+  for (int k = 0; k < 3; ++k) follow.plan(lane, row, {0, 0, 0}, 1.0, 0.0, nullptr, nullptr, &unseen_row);   // 더 안 보이면 푼다
+  CHECK(!follow.following());
+}

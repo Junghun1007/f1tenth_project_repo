@@ -167,8 +167,8 @@ TEST(lane_tuning_uses_independent_rgb_and_ir_profiles) {
   CHECK_NEAR(defaults.rgb_lane.stop_line_mask_threshold, .8, 1e-12);
   CHECK(defaults.rgb_lane.connection_min_component_area_px == 30);
   CHECK(defaults.rgb_lane.connection_max_gap_px == 90.);
-  CHECK(defaults.rgb_lane.corner_outer_weight == .85);
-  CHECK(defaults.rgb_lane.corner_outward_offset_m == 0.);
+  CHECK(defaults.rgb_lane.corner_outer_weight == .35);
+  CHECK(defaults.rgb_lane.corner_outward_offset_m == .08);
   CHECK(defaults.rgb_lane.stop_line_min_pixels == 30);
   CHECK(!defaults.ir_lane.stop_line_distance_enabled);
   CHECK_NEAR(defaults.ir_lane.left_mask_threshold, .8, 1e-12);

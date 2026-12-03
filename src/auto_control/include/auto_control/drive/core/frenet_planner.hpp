@@ -26,6 +26,15 @@ struct PlannerParams {
   double return_hold_distance{0.0}, return_soft_clearance{0.09};
   // 복귀 방향 유지 중 지나친 콘이 차 옆 ~ 앞차축 앞 return_keep_free(m) 안에 있으면 ①②를 건너뛰고 ③으로 지나간다 (0 = 끔)
   double return_keep_free{0.0};
+  // 관측 콘 줄 따라가기 (시험, side_clearance가 켜져 있을 때만, 기본 끔). ③에서 피하는 쪽(바깥) 콘이 이번에 보인 것으로
+  // follow_min_seen개 이상인 프레임이 follow_frames번 이어지면 ①② 중앙선 복귀를 하지 않고, 그 콘 줄에서 콘 반폭 + 차체 반폭 +
+  // free_soft_clearance_outer만큼 떨어진 선을 따라 ③으로 간다. follow_frames번 이어서 안 보이면 푼다.
+  // (피하는 도중 관측된 콘의 반대쪽은 카메라 시야 밖이라 장애물이 있을 수 있어, 보인 콘 줄을 따라가는 편이 안전)
+  bool follow_observed{false};
+  int follow_min_seen{2}, follow_frames{3};
+  double follow_margin{0.10};     // 따라갈 선 = 콘 줄에서 콘 반폭 + 차체 반폭 + free_soft_clearance_outer + 이 값
+  double follow_lane_weight{0.5};   // 따라가는 동안 차선 밖 벌점 배율 (0 = 콘 줄만, 1 = 그대로)
+  double follow_seen_sec{0.2};   // 제어 루프: 마지막 검출이 이 시간 안이면 '보인 콘' (기억 방식 0만, 3은 전부 보인 콘)
   double w_obstacle{4000}, w_lane{400}, w_lane_linear{40}, lane_quad_cap{0.06}, w_lane_linear_free{4};
   double lane_tolerance{0.03}, lane_return_distance{0.8};
   double free_max_excess{1.0};

@@ -505,8 +505,19 @@ StepOutput ControlLoop::on_lane(const LaneObservation & lane, double now, LaneSo
     const bool use_corrected = boundary_pose && boundary.corrected && boundary.corrected->valid;
     const PlanResult previous_plan = plan_;
     const Pose2 previous_pose = plan_pose_;
+    // 관측 콘 줄 따라가기용: 계획에 넘기는 콘이 최근 검출에 실제로 보였는지 (기억 방식 0 = 마지막 검출 시각, 3 = 전부 이번 검출)
+    std::vector<char> seen;
+    if (s_.planner.follow_observed) {
+      if (s_.memory_mode == 0) {
+        for (const auto & tr : memory_.tracks())
+          if (memory_.confirmed(tr)) seen.push_back(lane_.capture_time - tr.last_seen <= s_.planner.follow_seen_sec ? 1 : 0);
+      } else if (s_.memory_mode == 3) {
+        seen.assign(cones.size(), 1);
+      }
+      if (seen.size() != cones.size()) seen.clear();
+    }
     plan_ = planner_.plan(use_corrected ? *boundary.corrected : lane_, cones, use_corrected ? *boundary_pose : pose_lane,
-                          speed_, steer_.angle(), pin, commit ? &blind : nullptr);
+                          speed_, steer_.angle(), pin, commit ? &blind : nullptr, seen.empty() ? nullptr : &seen);
     plan_pose_ = use_corrected ? *boundary_pose : pose_lane;
     if (use_corrected) shown_lane_.emplace(*boundary.corrected, *boundary_pose);
     else shown_lane_.reset();

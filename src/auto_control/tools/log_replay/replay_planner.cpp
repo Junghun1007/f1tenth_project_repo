@@ -134,7 +134,8 @@ struct Variant {
 };
 
 void step(Variant & v, const LaneObservation & lane, const LaneObservation & lane_, const Pose2 & lane_pose,
-          const Pose2 & pose, double speed, bool driving, bool boundary_on, const std::vector<Vec2> & cones) {
+          const Pose2 & pose, double speed, bool driving, bool boundary_on, const std::vector<Vec2> & cones,
+          const std::vector<char> * seen) {
   v.decision.clear();
   v.source = "none";
   const bool allow_boundary = boundary_on && driving;
@@ -155,7 +156,7 @@ void step(Variant & v, const LaneObservation & lane, const LaneObservation & lan
   const PlanResult previous = v.plan;
   const Pose2 previous_pose = v.plan_pose;
   v.plan = v.planner->plan(use_corrected ? *br.corrected : lane_, cones, use_corrected ? pose : lane_pose, speed, 0.0,
-                           nullptr, nullptr);
+                           nullptr, nullptr, seen);
   v.plan_pose = use_corrected ? pose : lane_pose;
   v.source = use_corrected ? "corrected" : "lane";
   const LaneObservation previous_lane = v.used_lane;
@@ -258,13 +259,14 @@ public:
     std::stable_sort(rows_.begin(), rows_.end(), [](const Obs & a, const Obs & b) { return a.t < b.t; });
   }
   bool empty() const { return rows_.empty(); }
-  std::vector<int> seen(double t, const std::vector<Vec2> & cones) {
+  // window: 이 시간 안의 관측만 (판정은 kSeenSec, 계획의 관측 콘 줄 따라가기는 plan.follow_seen_sec)
+  std::vector<int> seen(double t, const std::vector<Vec2> & cones, double window = kSeenSec) {
     while (next_ < rows_.size() && rows_[next_].t <= t) recent_.push_back(rows_[next_++]);
-    while (!recent_.empty() && recent_.front().t < t - kSeenSec) recent_.erase(recent_.begin());
+    while (!recent_.empty() && recent_.front().t < t - 1.0) recent_.erase(recent_.begin());
     std::vector<int> out;
     for (const auto & c : cones) {
       bool hit = false;
-      for (const auto & o : recent_) hit = hit || std::hypot(o.m.x - c.x, o.m.y - c.y) < 0.10;
+      for (const auto & o : recent_) hit = hit || (o.t >= t - window && std::hypot(o.m.x - c.x, o.m.y - c.y) < 0.10);
       out.push_back(hit ? 1 : 0);
     }
     return out;
@@ -403,7 +405,7 @@ void put_variant(std::ostream & o, const Variant & v, const std::vector<Vec2> & 
   split_cones(path, center_local, cones, pose, side, inner, outer);
   o << "{\"mode\":\"" << plan_mode_name(v.plan.mode) << "\",\"ok\":" << (v.plan.rollout_ok ? 1 : 0)
     << ",\"active\":" << (v.plan.obstacle_active ? 1 : 0) << ",\"source\":\"" << v.source << "\",\"decision\":\""
-    << esc(v.decision) << "\",\"side\":" << v.planner->free_side() << ",\"hold\":" << v.planner->return_hold() << ",\"gapInner\":";
+    << esc(v.decision) << "\",\"side\":" << v.planner->free_side() << ",\"hold\":" << v.planner->return_hold() << ",\"follow\":" << (v.plan.following ? 1 : 0) << ",\"gapInner\":";
   put(o, footprint_gap(path, inner, v.pp, pose));
   o << ",\"gapOuter\":";
   put(o, footprint_gap(path, outer, v.pp, pose));
@@ -567,8 +569,16 @@ int main(int argc, char ** argv) {
       lane_ = lane;
       lane_pose = pose;
     }
-    step(base, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones);
-    step(cv, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones);
+    // 차량처럼 계획에 '보인 콘'을 넘긴다 (관측 콘 줄 따라가기가 켜진 변형만 씀)
+    const auto plan_seen_of = [&](const Variant & v) {
+      std::vector<char> out;
+      if (!v.pp.follow_observed || seen_from.empty()) return out;
+      for (int x : seen_from.seen(t, cones, v.pp.follow_seen_sec)) out.push_back(char(x));
+      return out;
+    };
+    const auto base_seen = plan_seen_of(base), c_seen = plan_seen_of(cv);
+    step(base, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones, base_seen.empty() ? nullptr : &base_seen);
+    step(cv, lane, lane_, lane_pose, pose, speed, driving, boundary_on, cones, c_seen.empty() ? nullptr : &c_seen);
     std::vector<Vec2> center_local;   // 최근 차선 중앙선을 지금 자세 기준으로
     for (const auto & q : lane_.center.size() >= 2 ? lane_.center : lane_.path) center_local.push_back(to_local(to_world(q, lane_pose), pose));
 

@@ -91,7 +91,7 @@ input[type=range] { flex:1; min-width:160px; }
 'use strict';
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const C_KEYS = ['plan.free_soft_clearance_outer', 'plan.free_soft_clearance_inner', 'plan.return_hold_distance', 'plan.return_soft_clearance', 'plan.return_keep_free'];   // plan.side_clearance는 base 끔·방향 기준 켬으로 고정
+const C_KEYS = ['plan.free_soft_clearance_outer', 'plan.free_soft_clearance_inner', 'plan.return_hold_distance', 'plan.return_soft_clearance', 'plan.return_keep_free', 'plan.follow_observed', 'plan.follow_min_seen', 'plan.follow_frames', 'plan.follow_margin', 'plan.follow_lane_weight', 'plan.follow_seen_sec'];   // plan.side_clearance는 base 끔·방향 기준 켬으로 고정
 const C_DEFAULT = {};
 const SHARED_FIRST = ['plan.free_soft_clearance', 'plan.free_hard_clearance', 'plan.w_offset_free', 'plan.w_lane_linear_free'];
 const LAYERS = [
@@ -196,6 +196,7 @@ function summarize() {
   rows.push(['겹침 프레임 · 바깥 콘', ...neg('gapOuter')]);
   const same = frames.filter((f) => f.recMode === f.base.mode).length;
   rows.push(['경로가 다른 프레임', '', frames.filter(differs).length]);
+  rows.push(['관측 콘 줄 따라감 프레임', frames.filter((f) => f.base.follow).length, frames.filter((f) => f.c.follow).length]);
   rows.push(['복귀 방향 유지 프레임', frames.filter((f) => f.base.hold).length, frames.filter((f) => f.c.hold).length]);
   rows.push(['기록 모드 = base', `${Math.round(100 * same / Math.max(1, frames.length))}%`, '']);
   $('summary').innerHTML = rows.map((r, i) => `<tr>${r.map((c) => i ? `<td class="mono">${c}</td>` : `<th>${c}</th>`).join('')}</tr>`).join('');
@@ -338,7 +339,7 @@ function draw() {
     }
   }
   const v = (k) => f[k];
-  const variant = (k, color) => `<div class="row"><span style="color:${css(color)}">${k === 'base' ? 'base' : '방향'}</span><span><b>${v(k).mode}</b> · ${v(k).source}${v(k).decision ? ' · ' + v(k).decision : ''}${v(k).ok ? '' : ' · <span style="color:var(--bad)">롤아웃 실패</span>'}${v(k).side ? ` · 피하는 쪽 ${v(k).side > 0 ? '왼쪽' : '오른쪽'}` : ''}${v(k).hold ? ' · <span style="color:var(--hug)">복귀 방향 유지</span>' : ''}<br><span class="k">간격 안쪽</span> ${gap(v(k).gapInner)} <span class="k">바깥</span> ${gap(v(k).gapOuter)}</span></div>`;
+  const variant = (k, color) => `<div class="row"><span style="color:${css(color)}">${k === 'base' ? 'base' : '방향'}</span><span><b>${v(k).mode}</b> · ${v(k).source}${v(k).decision ? ' · ' + v(k).decision : ''}${v(k).ok ? '' : ' · <span style="color:var(--bad)">롤아웃 실패</span>'}${v(k).side ? ` · 피하는 쪽 ${v(k).side > 0 ? '왼쪽' : '오른쪽'}` : ''}${v(k).hold ? ' · <span style="color:var(--hug)">복귀 방향 유지</span>' : ''}${v(k).follow ? ' · <span style="color:var(--hug)">관측 콘 줄 따라감</span>' : ''}<br><span class="k">간격 안쪽</span> ${gap(v(k).gapInner)} <span class="k">바깥</span> ${gap(v(k).gapOuter)}</span></div>`;
   $('hud').innerHTML = `<div class="mono"><b>${(f.t - frames[0].t).toFixed(2)} s</b> <span class="k">#${index} · ${f.state} · ${fmt(f.speed, 2)} m/s</span></div>
     <div class="row"><span style="color:${css('--rec')}">기록</span><span>${f.recMode}${f.recDecision ? ' · ' + f.recDecision : ''}</span></div>
     ${variant('base', '--base')}${variant('c', '--c')}
