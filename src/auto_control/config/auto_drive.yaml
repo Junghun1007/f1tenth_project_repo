@@ -33,7 +33,7 @@
     tcn.max_image_age_seconds: 0.25
     tunnel.validation_mode: true        # false: IR 노출 변경 대기 및 촬영 프레임 검사 (true는 검사 없이 모든 IR 프레임 사용)
     # YOLO 검출
-    yolo.model_variant: 1             # 0=YOLOX Tiny, 1=회전 학습 YOLO11n-seg
+    yolo.model_variant: 0             # 0=YOLOX Tiny, 1=회전 학습 YOLO11n-seg
     yolo.precision: 1                 # 세그멘테이션 정밀도: 0=FP32, 1=FP16, 2=INT8
     yolo.con_threshold: 0.83            # 콘 임계값
     yolo.truck_threshold: 0.70          # 트럭 임계값
@@ -81,9 +81,9 @@
     plan.side_clearance: 1               # ③ 방향 기준 여유 (0=끔 1=켬). 관측 콘 줄 따라가기에 필요해 기본 켬
     plan.free_soft_clearance_outer: 0.07  # ③ 켰을 때: 피하는 쪽(바깥) 콘 권장 여유 (m)
     plan.free_soft_clearance_inner: 0.09  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
-    plan.return_hold_distance: 0.0       # 복귀 방향 유지 거리 (m, 방향 기준 켰을 때, 0=끔). ③ 끝난 뒤 + 반대쪽 콘이 차 옆을 지날 때까지
+    plan.return_hold_distance: 0.3       # 복귀 방향 유지 거리 (m, 방향 기준 켰을 때, 0=끔). ③ 끝난 뒤 + 반대쪽 콘이 차 옆을 지날 때까지
     plan.return_soft_clearance: 0.09     # 복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유 (m)
-    plan.return_keep_free: 0.0           # 복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리(m) 안이면 ③ 유지 (0=끔)
+    plan.return_keep_free: 0.2           # 복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리(m) 안이면 ③ 유지 (0=끔)
     plan.follow_observed: 1              # 관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): 피하는 쪽 콘이 계속 보이면 중앙선 복귀 안 함
     plan.follow_min_seen: 2              # 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'
     plan.follow_frames: 3                # '보임'/'안 보임'이 이 프레임 이어지면 켜고/끔

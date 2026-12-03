@@ -117,7 +117,7 @@ void register_params(ParamRegistry & r) {
   r.add({"tcn.max_image_age_seconds", "tunnel", "RGB TCN", "RGB 프레임 최대 지연", "s", 0, max_tcn_seconds, 0.25});
   r.add({"tunnel.validation_mode", "tunnel", "IR 입력 검증", "터널 검증 모드", "", 0, 1, 1, true,
     {{1, "true · 독립 IR 테스트 기준"}, {0, "false · 노출 적용 확인"}}});
-  r.add({"yolo.model_variant", "obstacle", "객체 인식 모델", "모델 (정차 중 적용)", "", 0, 1, 1, true,
+  r.add({"yolo.model_variant", "obstacle", "객체 인식 모델", "모델 (정차 중 적용)", "", 0, 1, 0, true,
     {{0, "YOLOX Tiny"}, {1, "회전 학습 YOLO11n-seg"}}});
   r.add({"yolo.precision", "obstacle", "객체 인식 모델", "세그멘테이션 정밀도", "", 0, 2, 1, true,
     {{0, "FP32"}, {1, "FP16"}, {2, "INT8"}}});
@@ -171,7 +171,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.side_clearance", "③ 방향 기준 여유 (0=끔 1=켬, 관측 콘 줄 따라가기에 필요): 피하는 쪽 콘에 붙고, 지나치는 안쪽 콘과는 넓게", "", 0, 1, 1.0);
   o("회피 계획", "plan.free_soft_clearance_outer", "③ 방향 기준 켰을 때: 피하는 쪽(바깥) 콘 권장 여유", "m", 0, 0.3, 0.07);
   o("회피 계획", "plan.free_soft_clearance_inner", "③ 방향 기준 켰을 때: 지나치는 안쪽 콘 권장 여유", "m", 0, 0.3, 0.09);
-  o("회피 계획", "plan.return_hold_distance", "복귀 방향 유지 거리 (방향 기준 켰을 때, 0=끔): ③이 끝난 뒤 이만큼 + ③ 때 지나친 콘이 차 옆을 지날 때까지 피하던 방향 유지", "m", 0, 3, 0.0);
+  o("회피 계획", "plan.return_hold_distance", "복귀 방향 유지 거리 (방향 기준 켰을 때, 0=끔): ③이 끝난 뒤 이만큼 + ③ 때 지나친 콘이 차 옆을 지날 때까지 피하던 방향 유지", "m", 0, 3, 0.3);
   o("회피 계획", "plan.return_soft_clearance", "복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유", "m", 0, 0.3, 0.09);
   o("회피 계획", "plan.follow_observed", "관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): ③에서 피하는 쪽 콘이 계속 보이면 중앙선으로 복귀하지 않고 그 콘 줄을 따라감", "", 0, 1, 1.0);
   o("회피 계획", "plan.follow_min_seen", "관측 콘 줄: 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'", "", 1, 6, 2);
@@ -179,7 +179,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.follow_margin", "관측 콘 줄: 따라갈 선을 콘 줄에서 붙음 여유보다 이만큼 더 떨어뜨림", "m", 0, 0.3, 0.10);
   o("회피 계획", "plan.follow_lane_weight", "관측 콘 줄: 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만 따름, 1=그대로)", "", 0, 1, 0.2);
   o("회피 계획", "plan.follow_seen_sec", "관측 콘 줄: 마지막 검출이 이 시간 안인 콘만 '보인 콘' (기억 방식 0)", "s", 0.05, 1, 0.2);
-  o("회피 계획", "plan.return_keep_free", "복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리 안에 있으면 ①②로 안 돌아가고 ③ 유지 (0=끔)", "m", 0, 2, 0.0);
+  o("회피 계획", "plan.return_keep_free", "복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리 안에 있으면 ①②로 안 돌아가고 ③ 유지 (0=끔)", "m", 0, 2, 0.2);
   o("회피 계획", "plan.vehicle_length_m", "계획에 쓰는 차체 길이 (실측, 범퍼 끝~끝)", "m", 0.3, 0.8, 0.50);
   o("회피 계획", "plan.vehicle_width_m", "계획에 쓰는 차체 폭 (실측, 가장 넓은 곳)", "m", 0.15, 0.5, 0.30);
   o("회피 계획", "plan.vehicle_rear_overhang_m", "뒤 차축 → 뒤 범퍼 (실측)", "m", 0, 0.3, 0.12);
