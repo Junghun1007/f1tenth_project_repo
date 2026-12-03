@@ -275,15 +275,32 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     }
   }
 
+  // With the car's centre past the edge it left over (against the remembered road), that edge lies between
+  // the car and the road: a line there is that edge although it is on the road side of the car, where the
+  // detector calls it the other one. Its position against the road decides, over the edge history.
+  if (departure_ && memory_fresh) {
+    const Vec2 middle = to_world({-p.wheelbase / 2, 0}, pose);
+    const auto here = project_sl(middle, memory_road_);
+    if (departure_ * here.y > p.lane_half && here.x <= memory_road_.arc.back() + 1.5) {
+      for (auto & fragment : observed) {
+        const int side = memory_side(fragment.frame, memory_road_, p.lane_half);
+        if (!side) continue;
+        fragment.side = side;
+        fragment.confidence = 0.02;
+        fragment.from_memory = true;
+      }
+    }
+  }
+
   // Establish the physical left/right order at overlapping stations. A matched
-  // observation may identify the other edge by the measured lane width.
+  // observation may identify the other edge by the measured lane width. Two edges a lane apart are
+  // ordered by where they are, not by the history: a history that holds the wrong edge would keep it.
   Fragment * paired_left = nullptr;
   Fragment * paired_right = nullptr;
   double pair_score = 0;
   for (auto & left : observed) {
-    if (left.side < 0) continue;
     for (auto & right : observed) {
-      if (&right == &left || right.side > 0) continue;
+      if (&right == &left) continue;
       const auto score = overlap(right.frame, left.frame, -2 * p.lane_half, 0.16, 0.13);
       if (score <= 0) continue;
       const double ranked = score + left.confidence + right.confidence;
@@ -295,6 +312,10 @@ BoundaryReturnResult BoundaryReturn::observe(const LaneObservation & lane, const
     }
   }
   if (paired_left) {
+    if (paired_left->side < 0 || paired_right->side > 0) {
+      edges_[0].clear();
+      edges_[1].clear();
+    }
     paired_left->side = 1;
     paired_right->side = -1;
   }
