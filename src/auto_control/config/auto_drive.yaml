@@ -80,13 +80,13 @@
     plan.free_soft_clearance: 0.05      # ③ 차선 밖 권장 여유 (m). 바깥 콘에 붙어 돌도록 0.08→0.05
     plan.side_clearance: 1               # ③ 방향 기준 여유 (0=끔 1=켬). 관측 콘 줄 따라가기에 필요해 기본 켬
     plan.free_soft_clearance_outer: 0.05  # ③ 켰을 때: 피하는 쪽(바깥) 콘 권장 여유 (m)
-    plan.free_soft_clearance_inner: 0.07  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
+    plan.free_soft_clearance_inner: 0.09  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
     plan.return_hold_distance: 0.3       # 복귀 방향 유지 거리 (m, 방향 기준 켰을 때, 0=끔). ③ 끝난 뒤 + 반대쪽 콘이 차 옆을 지날 때까지
     plan.return_soft_clearance: 0.09     # 복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유 (m)
     plan.return_keep_free: 0.2           # 복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리(m) 안이면 ③ 유지 (0=끔)
-    plan.follow_observed: 0              # 관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): 피하는 쪽 콘이 계속 보이면 중앙선 복귀 안 함
-    plan.follow_min_seen: 6              # 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'
-    plan.follow_frames: 6                # '보임'/'안 보임'이 이 프레임 이어지면 켜고/끔
+    plan.follow_observed: 1              # 관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): 피하는 쪽 콘이 계속 보이면 중앙선 복귀 안 함
+    plan.follow_min_seen: 4              # 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'
+    plan.follow_frames: 5                # '보임'/'안 보임'이 이 프레임 이어지면 켜고/끔
     plan.follow_margin: 0.10             # 따라갈 선 = 콘 줄에서 붙음 여유 + 이 값 (m)
     plan.follow_lane_weight: 0.2         # 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만, 1=그대로)
     plan.follow_seen_sec: 0.2            # 마지막 검출이 이 시간(s) 안인 콘만 '보인 콘' (기억 방식 0)
@@ -96,7 +96,7 @@
     plan.lane_tolerance: 0.07      # 차선 안 허용 이탈 (m). 녹화로 맞춤
     plan.avoid_vehicles: 1.0            # 차량(트럭·세단)도 회피 (0=끔, 1=켬). 차량 크기만큼 13 cm 칸으로 채워 계획
     plan.activation_margin_m: 0.05          # 회피 계획을 켜는 범위 여유 (차가 지나갈 폭에 더함) (m)
-    plan.free_max_excess: 0.50       # 차선 밖 회피에서 차체가 차선 밖으로 나갈 최대 거리 (m)
+    plan.free_max_excess: 0.48       # 차선 밖 회피에서 차체가 차선 밖으로 나갈 최대 거리 (m)
     plan.w_obstacle: 400                # 콘 가까이 벌점 가중치 (녹화로 맞춤, 예전 코드 고정 4000)
     plan.w_offset: 20                   # 중앙선에서 벗어남 벌점 가중치
     plan.w_offset_free: 20              # ③ 차선 밖: 중앙선에서 벗어남 벌점 (낮추면 늦고 완만하게 복귀)
