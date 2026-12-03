@@ -121,10 +121,10 @@ void register_params(ParamRegistry & r) {
     {{0, "YOLOX Tiny"}, {1, "회전 학습 YOLO11n-seg"}}});
   r.add({"yolo.precision", "obstacle", "객체 인식 모델", "세그멘테이션 정밀도", "", 0, 2, 1, true,
     {{0, "FP32"}, {1, "FP16"}, {2, "INT8"}}});
-  o("YOLO 검출", "yolo.con_threshold", "콘 임계값", "", 0, 1, 0.83);
+  o("YOLO 검출", "yolo.con_threshold", "콘 임계값", "", 0, 1, 0.90);
   o("YOLO 검출", "yolo.truck_threshold", "트럭 임계값", "", 0, 1, 0.70);
   o("YOLO 검출", "yolo.sedan_threshold", "세단 임계값", "", 0, 1, 0.70);
-  o("YOLO 검출", "yolo.nms_threshold", "NMS IoU", "", 0.05, 0.95, 0.85);
+  o("YOLO 검출", "yolo.nms_threshold", "NMS IoU", "", 0.05, 0.95, 0.65);
   o("YOLO 검출", "yolo.roi_height_percent", "콘·차량 인정 영역 (화면 아래에서, 신호등은 화면 전체)", "%", 1, 100, 65);
   o("YOLO 검출", "yolo.max_fps", "검출 FPS 상한", "fps", 1, 60, 40);
   // 스테레오 흑백 카메라(CAM_B/C) — 터널 밖: 장애물 깊이용. 노출 0 = 자동노출 (30 FPS라 최대 33 ms)
@@ -150,7 +150,7 @@ void register_params(ParamRegistry & r) {
   o("콘 기억", "memory.gate_radial_max", "거리 방향 게이트", "m", 0.02, 0.5, 0.17);
   o("콘 기억", "memory.gate_lateral", "옆 방향 게이트", "m", 0.01, 0.3, 0.06);
   o("콘 기억", "memory.merge_distance", "병합 거리", "m", 0.01, 0.3, 0.10);
-  o("콘 기억", "memory.confirm_hits", "확정 관측 횟수", "", 1, 20, 3);
+  o("콘 기억", "memory.confirm_hits", "확정 관측 횟수", "", 1, 20, 4);
   o("콘 기억", "memory.miss_delete", "놓침 삭제 횟수", "", 1, 50, 3);
   o("콘 기억", "memory.delete_behind", "뒤 삭제 거리", "m", 0, 1, 0.30);
   o("콘 기억", "memory.ghost_timeout_sec", "유령 기억 정리: 이 시간 동안 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)", "s", 0, 10, 2.0);
@@ -176,7 +176,7 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.lane_tolerance", "차선 안 허용 이탈 (수동 주행 녹화로 맞춤)", "m", 0, 0.1, 0.07);
   o("회피 계획", "plan.avoid_vehicles", "차량(트럭·세단)도 회피 (0=끔, 1=켬)", "", 0, 1, 1.0);
   o("회피 계획", "plan.activation_margin_m", "회피 계획을 켜는 범위 여유: 차가 지나갈 폭(차체 반폭 + 권장 여유 + 콘 반폭)에 더함", "m", 0, 0.5, 0.05);
-  o("회피 계획", "plan.free_max_excess", "차선 밖 회피 최대 이탈", "m", 0, 1, 0.48);
+  o("회피 계획", "plan.free_max_excess", "차선 밖 회피 최대 이탈", "m", 0, 1, 0.45);
   // 경로 모양 가중치 (예전엔 코드 고정). 수동 주행 녹화 6회를 다시 돌려 계획 경로가 사람 경로와 가장 비슷한 값으로 맞춤 (tools/fit_planner)
   o("회피 계획", "plan.w_obstacle", "콘 가까이 벌점 가중치 (권장 여유 안쪽을 얼마나 피할지)", "", 10, 40000, 400);
   o("회피 계획", "plan.w_offset", "기준 경로(중앙선)에서 벗어남 벌점 가중치", "", 0.1, 500, 20);
@@ -189,13 +189,13 @@ void register_params(ParamRegistry & r) {
   o("회피 계획", "plan.rollout_retry_margin", "재계획 여유", "m", 0, 0.1, 0.03);
   o("회피 계획", "plan.forward_extension_m", "코너에서 잘린 중앙선을 끝 곡률로(끝에서 0까지 줄이며) 늘리는 최대 길이 (0=끔, 시험용: 녹화 재생에선 막힘이 늘었음)", "m", 0, 1.5, 0.0);
   o("회피 계획", "plan.s_max", "계획 거리 (수동 주행 녹화로 맞춤: 사람은 1.5 m 앞부터 반응)", "m", 1, 3.5, 1.5);
-  d("속도", "drive.maximum_speed_mps", "최대 속도", "m/s", 0, 3, 1.3);
+  d("속도", "drive.maximum_speed_mps", "최대 속도", "m/s", 0, 3, 1.7);
   d("속도", "drive.minimum_speed_mps", "최소 속도(코너)", "m/s", 0, 2, 1.1);
   d("속도", "drive.obstacle_speed_mps", "장애물 구간 속도", "m/s", 0, 2, 1.0);
   d("속도", "drive.rollout_fail_speed_mps", "롤아웃 실패 시 속도", "m/s", 0, 2, 0.8);
   d("속도", "drive.maximum_lateral_accel", "최대 횡가속", "m/s²", 0.2, 5, 1.6);
-  d("속도", "drive.planning_decel", "계획 감속도", "m/s²", 0.1, 3, 0.5);
-  d("속도", "drive.obstacle_decel", "장애물 감속도", "m/s²", 0.05, 3, 0.4);
+  d("속도", "drive.planning_decel", "계획 감속도", "m/s²", 0.1, 3, 0.6);
+  d("속도", "drive.obstacle_decel", "장애물 감속도", "m/s²", 0.05, 3, 0.6);
   d("속도", "drive.obstacle_accel", "장애물 해제 가속도", "m/s²", 0.05, 3, 0.4);
   r.add({"corner_plan.enabled", "driving", "코너 경로 계획 (실험)", "새 코너 경로 계획 (켜면 RGB 차선의 코너 바깥 이동을 끄고 새 계획 경로로 주행 + 천천히 중앙 복귀)", "", 0, 1, 0, true,
     {{0, "끔 · 기존 코너 오프셋"}, {1, "켬 · 새 계획"}}});
