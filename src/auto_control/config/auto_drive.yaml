@@ -39,7 +39,7 @@
     yolo.truck_threshold: 0.70          # 트럭 임계값
     yolo.sedan_threshold: 0.70          # 세단 임계값
     yolo.traffic_light_threshold: 0.70  # 신호등 임계값
-    yolo.nms_threshold: 0.65            # NMS IoU
+    yolo.nms_threshold: 0.85            # NMS IoU
     yolo.roi_height_percent: 65.0       # 하단 ROI (%)
     yolo.max_fps: 40.0                  # 검출 FPS 상한 (fps)
     # 위치 추정
@@ -61,10 +61,10 @@
     memory.gate_radial_max: 0.17        # 거리 방향 게이트 (m)
     memory.gate_lateral: 0.06           # 옆 방향 게이트 (m)
     memory.merge_distance: 0.10         # 병합 거리 (m)
-    memory.confirm_hits: 2.0            # 확정 관측 횟수
-    memory.miss_delete: 3.0             # 놓침 삭제 횟수
-    memory.delete_behind: 0.10          # 뒤 삭제 거리 (m)
-    memory.ghost_timeout_sec: 2.0           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
+    memory.confirm_hits: 3.0            # 확정 관측 횟수
+    memory.miss_delete: 2.0             # 놓침 삭제 횟수
+    memory.delete_behind: 0.30          # 뒤 삭제 거리 (m)
+    memory.ghost_timeout_sec: 1.0           # 유령 기억 정리 (s): 다시 안 보이고 차 옆·바로 앞도 아니면 삭제 (0=끔)
     memory.mode: 0                      # 기억 방식 (0=월드, 1=차선 기준 단기, 2=보이는 콘+화면 밖 고정, 3=기억 없음)
     memory.lane_confirm_hits: 3         # [차선 기준] 사용 전 관측 횟수
     memory.lane_miss_delete: 3          # [차선 기준] 보이는 구간에서 안 보이면 삭제
@@ -78,17 +78,17 @@
     plan.relaxed_soft_clearance: 0.05   # ② 차선 안·여유 축소 권장 여유 (m)
     plan.free_hard_clearance: 0.02      # ③ 차선 밖 최소 여유 (m)
     plan.free_soft_clearance: 0.05      # ③ 차선 밖 권장 여유 (m). 바깥 콘에 붙어 돌도록 0.08→0.05
-    plan.side_clearance: 0               # ③ 방향 기준 여유 (시험, 0=끔 1=켬). 기본 끔
+    plan.side_clearance: 1               # ③ 방향 기준 여유 (0=끔 1=켬). 관측 콘 줄 따라가기에 필요해 기본 켬
     plan.free_soft_clearance_outer: 0.07  # ③ 켰을 때: 피하는 쪽(바깥) 콘 권장 여유 (m)
     plan.free_soft_clearance_inner: 0.09  # ③ 켰을 때: 지나치는 안쪽 콘 권장 여유 (m)
     plan.return_hold_distance: 0.0       # 복귀 방향 유지 거리 (m, 방향 기준 켰을 때, 0=끔). ③ 끝난 뒤 + 반대쪽 콘이 차 옆을 지날 때까지
     plan.return_soft_clearance: 0.09     # 복귀 방향 유지 중 ①②에서 ③ 때 지나친 콘 권장 여유 (m)
     plan.return_keep_free: 0.0           # 복귀 방향 유지 중 지나친 콘이 차 옆~앞 이 거리(m) 안이면 ③ 유지 (0=끔)
-    plan.follow_observed: 0              # 관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): 피하는 쪽 콘이 계속 보이면 중앙선 복귀 안 함
+    plan.follow_observed: 1              # 관측 콘 줄 따라가기 (방향 기준 켰을 때, 0=끔 1=켬): 피하는 쪽 콘이 계속 보이면 중앙선 복귀 안 함
     plan.follow_min_seen: 2              # 앞쪽에 보인 피하는 쪽 콘이 이 개수 이상이면 '보임'
     plan.follow_frames: 3                # '보임'/'안 보임'이 이 프레임 이어지면 켜고/끔
     plan.follow_margin: 0.10             # 따라갈 선 = 콘 줄에서 붙음 여유 + 이 값 (m)
-    plan.follow_lane_weight: 0.5         # 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만, 1=그대로)
+    plan.follow_lane_weight: 0.2         # 따라가는 동안 차선 밖 벌점 배율 (0=콘 줄만, 1=그대로)
     plan.follow_seen_sec: 0.2            # 마지막 검출이 이 시간(s) 안인 콘만 '보인 콘' (기억 방식 0)
     plan.vehicle_length_m: 0.50         # 계획에 쓰는 차체 길이, 실측해서 맞출 것 (m)
     plan.vehicle_width_m: 0.30          # 계획에 쓰는 차체 폭, 실측해서 맞출 것 (m)
@@ -99,11 +99,11 @@
     plan.free_max_excess: 0.60       # 차선 밖 회피에서 차체가 차선 밖으로 나갈 최대 거리 (m)
     plan.w_obstacle: 400                # 콘 가까이 벌점 가중치 (녹화로 맞춤, 예전 코드 고정 4000)
     plan.w_offset: 20                   # 중앙선에서 벗어남 벌점 가중치
-    plan.w_offset_free: 20              # ③ 차선 밖: 중앙선에서 벗어남 벌점 (낮추면 늦고 완만하게 복귀)
-    plan.w_lane_linear_free: 2          # ③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐). 4→2
+    plan.w_offset_free: 10              # ③ 차선 밖: 중앙선에서 벗어남 벌점 (낮추면 늦고 완만하게 복귀)
+    plan.w_lane_linear_free: 1          # ③ 차선 밖: 차선 밖으로 나간 거리 벌점 (낮추면 복귀 힘 약해짐). 4→2→1
     plan.w_slope: 4                   # 경로 기울기 벌점 가중치 (예전 1)
     plan.w_curvature: 0.1             # 경로 곡률 벌점 가중치 (예전 0.08)
-    plan.lane_return_distance: 1.2      # 차선 복귀 거리 (m)
+    plan.lane_return_distance: 1.6      # 차선 복귀 거리 (m)
     plan.rollout_sec: 1.0               # 롤아웃 시간 (s)
     plan.rollout_retry_margin: 0.03     # 재계획 여유 (m)
     plan.s_max: 1.5       # 계획 거리 (m). 녹화로 맞춤 (사람은 1.5 m 앞부터 반응)
