@@ -99,10 +99,10 @@
     plan.s_max: 1.5       # 계획 거리 (m). 녹화로 맞춤 (사람은 1.5 m 앞부터 반응)
     plan.forward_extension_m: 0.0       # 코너에서 잘린 중앙선을 끝 곡률로 늘리는 최대 길이 (m, 0=끔, 시험용). 중앙선 끝 너머 콘은 항상 회피 계획에서 뺌
     # 속도
-    drive.maximum_speed_mps: 1.7        # 최대 속도 (m/s)
+    drive.maximum_speed_mps: 2.0        # 최대 속도 (m/s)
     drive.minimum_speed_mps: 1.2        # 최소 속도(코너) (m/s)
-    drive.obstacle_speed_mps: 1.1       # 장애물 구간 속도 (m/s)
-    drive.rollout_fail_speed_mps: 0.9   # 롤아웃 실패 시 속도 (m/s)
+    drive.obstacle_speed_mps: 0.85      # 장애물 구간 속도 (m/s)
+    drive.rollout_fail_speed_mps: 0.78  # 롤아웃 실패 시 속도 (m/s)
     drive.maximum_lateral_accel: 1.4    # 최대 횡가속 (m/s²)
     drive.planning_decel: 0.6            # 계획 감속도 (m/s²)
     # 코너 경로 계획 (실험): 켜면 line_detactor의 코너 바깥 이동을 끄고, 속도 반영 내륜차 통로 + 최소 곡률 경로로 바꾼다.
@@ -165,13 +165,13 @@
     lane.max_samples: 2000.0
     lane.centerline_line_width_px: 2.0
     lane.corner_outer_enabled: 1.0
-    lane.corner_outer_weight: 0.1
+    lane.corner_outer_weight: 0.2
     lane.corner_outer_min_turn_deg: 8.0
     lane.corner_outer_full_turn_deg: 25.0
     lane.corner_outer_window_m: 0.6
     lane.corner_outer_tangent_window_m: 0.15
     lane.corner_outer_min_length_m: 0.3
-    lane.corner_outward_offset_m: 0.09   # 코너 바깥 이동 (m)
+    lane.corner_outward_offset_m: 0.08   # 코너 바깥 이동 (m)
     lane.corner_entry_distance_m: 2.0   # 코너 진입 거리 (m)
     lane.corner_entry_full_offset_m: 1.0 # 최대 이동 시작 거리 (m)
     lane.smoothing_enabled: 1.0
@@ -306,9 +306,9 @@
     # 차량 추종 (ACC): 경로에 걸친 트럭·세단은 회피 대신 뒤따른다 (끄면 plan.avoid_vehicles 규칙)
     acc.enabled: 1.0                    # 0=끔, 1=켬
     acc.stop_gap_m: 0.25                # 앞차가 서 있을 때 정지 거리 (앞범퍼 기준, m)
-    acc.resume_gap_m: 0.40              # 재출발·주행 중 최소 거리 (m)
+    acc.resume_gap_m: 0.35              # 재출발·주행 중 최소 거리 (m)
     acc.time_gap_s: 0.3                 # 유지 거리 = resume_gap + 이 값 × 내 속도
-    acc.decel_mps2: 0.8                 # 거리 기반 감속도 (m/s²)
+    acc.decel_mps2: 0.6                 # 거리 기반 감속도 (m/s²)
     acc.lateral_margin_m: 0.05          # 경로 막힘 판정 옆 여유 (m)
     acc.min_follow_speed_mps: 0.3       # 이보다 느린 앞차는 서 있는 것으로 (멈췄다 가기)
     acc.hold_near_m: 0.6                # 이 거리 안에서 놓치면 (놓친 동안) 서 있다고 가정 (m)
