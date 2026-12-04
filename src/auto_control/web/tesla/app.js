@@ -1,6 +1,6 @@
 // 테슬라 프리뷰 (실시간): Jetson이 보내는 차선·계획 경로·장애물·차량·정지선·신호만 받아 3D 장면으로 그린다.
 // 장면은 Autonomous_Drive_Viewer와 같은 모듈(recorded-drive.js)을 쓰고, 최근 몇 초의 프레임으로 매번 다시 만든다.
-// 데모: index.html?demo=<url> 은 기록 형식 JSON(프레임 배열)을 실시간처럼 흘려 보낸다 (버튼은 동작하지 않음).
+// 데모: index.html?demo=<url> 은 기록 형식 JSON(프레임 배열)을 실시간처럼 흘려 보낸다 (버튼은 동작하지 않음, &nolight=1 정지선만).
 import * as THREE from './vendor/three.module.js';
 import {offsetCenterline} from './data.js';
 import {RoomEnvironment} from './vendor/environments/RoomEnvironment.js';
@@ -362,7 +362,8 @@ function vehiclesOf(f, pose, world) {
   return out;
 }
 
-// 신호등 위치는 차량이 판별하지 않는다: 정지선이 있으면 정지선 오른쪽 끝, 신호만 보이면 경로를 따라 SIGNAL_AHEAD_M 앞
+// 신호등 위치는 차량이 판별하지 않는다: 정지선이 있으면 정지선 오른쪽 끝, 신호만 보이면 경로를 따라 SIGNAL_AHEAD_M 앞.
+// 신호등 기둥은 신호(빨강·초록)를 실제로 봤을 때만 세운다: 정지선만 있으면 정지선만 그린다
 function signalsOf(f, pose, world) {
   const traffic = f.traffic ?? {};
   const line = Number.isFinite(traffic.line_m) ? traffic.line_m : null;
@@ -381,11 +382,13 @@ function signalsOf(f, pose, world) {
       }
     }
     signalAnchor.seen = f.t;
+    if (traffic.light_seen) signalAnchor.lightSeen = f.t;
   }
   if (signalAnchor && f.t-signalAnchor.seen>SIGNAL_FORGET_S) signalAnchor = null;
   if (!signalAnchor) return [];
-  const {x, y, yaw, width} = signalAnchor;
-  return [[signalId, x, y, yaw, traffic.signal ?? 'none', width]];
+  const {x, y, yaw, width, lightSeen} = signalAnchor;
+  const light = lightSeen!==undefined && f.t-lightSeen<=SIGNAL_FORGET_S;
+  return [[signalId, x, y, yaw, traffic.signal ?? 'none', width, light]];
 }
 
 function rowOf(f) {
@@ -612,8 +615,9 @@ function bind() {
   }
 }
 
-// 데모: 기록 형식 JSON을 텔레메트리처럼 흘려 보낸다 (차선 좌표는 기록의 차량 좌표 그대로)
+// 데모: 기록 형식 JSON을 텔레메트리처럼 흘려 보낸다 (차선 좌표는 기록의 차량 좌표 그대로). &nolight=1: 신호 없이 정지선만
 async function runDemo(url) {
+  const noLight = query.has('nolight');
   const data = await (await fetch(url, {cache:'no-store'})).json();
   Object.assign(geometry, data.geometry ?? {});
   const frames = data.frames;
@@ -631,7 +635,7 @@ async function runDemo(url) {
       const ahead = signals.map(([, sx, sy]) => local([sx, sy])[0]-frontM()).find(m => m>-1);
       onFrame({tesla:true, t:t+lap*(duration+1), pose:[x, y, yaw], speed, yaw_rate:yawRate, state, plan_mode:mode, mode:'drive',
         left, right, path:center, plan, cones:[], vehicles:vehicles.map(([, vx, vy]) => [...local([vx, vy]), .5, .3]),
-        traffic:{enabled:true, signal:signals[0]?.[4] ?? 'none', light_seen:signals.length>0, ...(ahead!==undefined && {line_m:ahead})},
+        traffic:{enabled:true, signal:noLight ? 'none' : signals[0]?.[4] ?? 'none', light_seen:!noLight && signals.length>0, ...(ahead!==undefined && {line_m:ahead})},
         readiness:{attitude_ok:true, lane_model_ready:true}, joystick:true, inspection:{attitude:{status:'PASS', height_m:.2, roll_deg:0, pitch_down_deg:20}, models:[]}});
       index += 2;   // 60 Hz 기록 → 30 Hz 텔레메트리
     }

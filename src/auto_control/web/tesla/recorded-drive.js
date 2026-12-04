@@ -324,14 +324,15 @@ function coneTimeline(samples) {
   return tracks.filter(track=>track.history.length);
 }
 
-// Optional recording columns: vehicles [[id,x,y,yaw]] and signals [[id,x,y,yaw,state,width]], odometry frame.
+// Optional recording columns: vehicles [[id,x,y,yaw]] and signals [[id,x,y,yaw,state,width,light]], odometry frame.
+// light false: a stop line with no traffic light seen, drawn without the post.
 function actorTracks(samples,column) {
   const tracks=new Map();
   for (const sample of samples) {
-    for (const [id,x,y,yaw,state,width] of sample[column]??[]) {
+    for (const [id,x,y,yaw,state,width,light] of sample[column]??[]) {
       if (![x,y,yaw].every(Number.isFinite)) continue;
       if (!tracks.has(id)) tracks.set(id,[]);
-      tracks.get(id).push({time:sample.time,x,y,yaw,state,width:Number.isFinite(width)?width:.7});
+      tracks.get(id).push({time:sample.time,x,y,yaw,state,width:Number.isFinite(width)?width:.7,light:light!==false});
     }
   }
   return [...tracks].map(([id,history])=>({id,history}));
@@ -634,7 +635,7 @@ export function createRecordedDrive({geometry,frames,cones=[],rawGeometry=false,
         for (const key of ['distanceM','steeringDeg','accelerationMps2','lateralAccelerationMps2']) {
           if (Number.isFinite(last[key])) motion[key]=next&&Number.isFinite(next[key])&&u>0?mix(last[key],next[key],u):last[key];
         }
-        shown.push({...point,...motion,id,yaw:directionDelta(pose.yaw,yaw),state:last.state,width:last.width,opacity});
+        shown.push({...point,...motion,id,yaw:directionDelta(pose.yaw,yaw),state:last.state,width:last.width,light:last.light,opacity});
       }
       return shown;
     }

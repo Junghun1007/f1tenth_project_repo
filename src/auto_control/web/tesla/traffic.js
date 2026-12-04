@@ -109,6 +109,8 @@ export async function createTrafficLayer(road, makeVehicle) {
 
   function setSignal(group, signal) {
     const {line, post, lamps} = group.userData;
+    // A stop line alone has no traffic light beside it.
+    post.visible = signal.light!==false;
     if (group.userData.width !== signal.width) {
       line.scale.x = signal.width;
       // On the right of the lane, which is -x in the road frame.
