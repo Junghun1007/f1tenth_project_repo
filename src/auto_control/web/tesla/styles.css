@@ -95,6 +95,22 @@ button, summary { cursor: pointer; }
 .assist-hud span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
 
 
+/* Event photos: colour and IR originals under the speed, shown 2 s and then faded out. */
+.event-shot {
+  position: absolute;
+  z-index: 3;
+  top: 112px;
+  left: 22px;
+  display: grid;
+  gap: 4px;
+  width: min(240px, 34vw);
+  opacity: 1;
+}
+.event-shot.fading { opacity: 0; transition: opacity .8s ease; }
+.event-shot b { font-size: 11px; letter-spacing: .04em; }
+.event-shot img { display: block; width: 100%; border-radius: 4px; }
+.event-shot img[hidden] { display: none; }
+
 /* Live view: AutoPilot buttons at the top right, a status row and a Settings tab. */
 .pilot {
   position: absolute;

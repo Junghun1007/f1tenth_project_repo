@@ -70,6 +70,12 @@ void WebServer::publish_jpeg(const std::string & stream, std::vector<std::uint8_
   cv_.notify_all();
 }
 
+void WebServer::set_snapshot(const std::string & name, std::vector<std::uint8_t> jpeg) {
+  std::lock_guard<std::mutex> l(mutex_);
+  if (jpeg.empty()) snapshots_.erase(name);
+  else snapshots_[name] = std::move(jpeg);
+}
+
 int WebServer::client_count(double now) const {
   std::lock_guard<std::mutex> l(mutex_);
   int n = 0;
@@ -172,6 +178,13 @@ void WebServer::routes() {
     if (const auto * v = j->get("lite"); v && v->kind == JsonValue::Bool) c.lite = v->b;
     if (const auto * v = j->get("tesla"); v && v->kind == JsonValue::Bool) c.tesla = v->b;
     res.set_content(reply_json({true, ""}), "application/json");
+  });
+  s.Get(R"(/api/snapshot/(rgb|ir)\.jpg)", [this](const httplib::Request & req, httplib::Response & res) {
+    std::lock_guard<std::mutex> l(mutex_);
+    const auto it = snapshots_.find(req.matches[1].str());
+    if (it == snapshots_.end()) { res.status = 404; return; }
+    res.set_header("Cache-Control", "no-store");
+    res.set_content(reinterpret_cast<const char *>(it->second.data()), it->second.size(), "image/jpeg");
   });
   s.Get("/api/events", [this](const httplib::Request & req, httplib::Response & res) {
     res.set_header("Cache-Control", "no-cache");

@@ -45,6 +45,8 @@ public:
   // 테슬라 프리뷰 클라이언트(/api/events?tesla=1)에만 가는 3D 장면용 텔레메트리
   void publish_tesla(std::string json);
   void publish_jpeg(const std::string & stream, std::vector<std::uint8_t> jpeg);   // "bev" | "camera"
+  // 이벤트 사진 (테슬라 프리뷰): GET /api/snapshot/<name>.jpg (name = rgb | ir). 빈 jpeg면 지운다
+  void set_snapshot(const std::string & name, std::vector<std::uint8_t> jpeg);
 
   int client_count(double now) const;
   bool wants(double now, bool lite) const;                            // 살아 있는 일반(false)·라이트(true) 클라이언트가 있는지
@@ -77,6 +79,7 @@ private:
   std::string tesla_telemetry_;
   std::uint64_t tesla_seq_{0};
   std::map<std::string, Stream> streams_;
+  std::map<std::string, std::vector<std::uint8_t>> snapshots_;
 };
 
 }  // namespace auto_control::drive

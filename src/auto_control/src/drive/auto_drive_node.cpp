@@ -43,6 +43,7 @@
 #include <regex>
 #include <sstream>
 #include "auto_control/drive/core/control_loop.hpp"
+#include "auto_control/drive/core/drive_events.hpp"
 #include "auto_control/drive/core/json_writer.hpp"
 #include "auto_control/drive/core/lane_input.hpp"
 #include "auto_control/drive/core/lane_model_status.hpp"
@@ -426,6 +427,7 @@ public:
       frame->width = f->width; frame->height = f->height; frame->t = steady_sec(f->captured_at);
       frame->owner = f;   // 카메라 버퍼를 붙잡는다 (최신 1장만)
       loop_->stats().record("cam_rgb", frame->t, acd::now_sec());   // 촬영 → 주행 노드 도착, 도착 FPS
+      if (tesla_wanted_.load()) { std::lock_guard<std::mutex> l(event_m_); latest_rgb_ = f; }   // 테슬라 프리뷰 이벤트 사진용 최신 1장
       detect_->push_frame(std::move(frame));
     });
     // camera_driver 공유 업로드(gpu_shared_upload_enabled)가 켜져 있으면 GPU 원본으로 추론 (업로드 1회, BEV와 공유)
@@ -1166,6 +1168,38 @@ private:
     servo_pub_->publish(v);
   }
 
+  // 테슬라 프리뷰 이벤트 사진: 최신 컬러(1초 안)·IR(1초 안) 원본을 320 폭 JPEG로 (이벤트 때만, 웹 타이머 스레드)
+  void capture_event(const std::string & label, double now) {
+    constexpr int kW = 320;
+    std::vector<std::uint8_t> rgb_jpeg, ir_jpeg;
+    std::shared_ptr<const bev_handoff::DirectCameraFrame> rgb;
+    { std::lock_guard<std::mutex> l(event_m_); rgb = latest_rgb_; }
+    if (rgb && rgb->nv12 && rgb->width > 0 && now - steady_sec(rgb->captured_at) <= 1.0) {
+      const int h = int(std::lround(double(kW) * rgb->height / rgb->width)) & ~1;
+      const cv::Mat y(rgb->height, rgb->width, CV_8UC1, const_cast<std::uint8_t *>(rgb->nv12), rgb->stride);
+      const cv::Mat uv(rgb->height / 2, rgb->width / 2, CV_8UC2, const_cast<std::uint8_t *>(rgb->nv12) + rgb->height * rgb->stride, rgb->stride);
+      cv::Mat y_small, uv_small, bgr;
+      cv::resize(y, y_small, {kW, h}, 0, 0, cv::INTER_AREA);
+      cv::resize(uv, uv_small, {kW / 2, h / 2}, 0, 0, cv::INTER_NEAREST);
+      cv::cvtColorTwoPlane(y_small, uv_small, bgr, cv::COLOR_YUV2BGR_NV12);
+      cv::imencode(".jpg", bgr, rgb_jpeg, {cv::IMWRITE_JPEG_QUALITY, 80});
+    }
+    const auto ir = bev_handoff::latestDirectIr();
+    if (ir && !ir->mono.empty() && now - steady_sec(ir->captured_at) <= 1.0) {
+      cv::Mat small;
+      cv::resize(ir->mono, small, {kW, int(std::lround(double(kW) * ir->mono.rows / ir->mono.cols))}, 0, 0, cv::INTER_AREA);
+      cv::imencode(".jpg", small, ir_jpeg, {cv::IMWRITE_JPEG_QUALITY, 80});
+    }
+    event_rgb_ = !rgb_jpeg.empty();
+    event_ir_ = !ir_jpeg.empty();
+    web_->set_snapshot("rgb", std::move(rgb_jpeg));
+    web_->set_snapshot("ir", std::move(ir_jpeg));
+    event_label_ = label;
+    event_t_ = now;
+    ++event_id_;
+    RCLCPP_INFO(get_logger(), "drive event: %s (rgb %s, ir %s)", label.c_str(), event_rgb_ ? "yes" : "no", event_ir_ ? "yes" : "no");
+  }
+
   // ------------------------------------------------------------------ 텔레메트리
   void send_telemetry() {
     const double now = acd::now_sec();
@@ -1183,10 +1217,18 @@ private:
       }
       web_->publish_telemetry(std::move(j), true);
     }
-    // 테슬라 프리뷰: 3D 장면에 필요한 것만 텔레메트리 타이머마다 (약 30 Hz) (차선·경로·장애물·차량·정지선·신호, 영상·통계 없음)
-    if (web_->wants_tesla(now) && now - last_tesla_t_ >= 0.03) {
+    // 테슬라 프리뷰: 3D 장면에 필요한 것만 텔레메트리 타이머마다 (약 30 Hz)
+    // (차선·경로·장애물·차량·정지선·신호, 영상·통계 없음). 이벤트가 생기면 그 순간의 컬러·IR 원본을 한 장씩 남긴다
+    const bool tesla = web_->wants_tesla(now);
+    tesla_wanted_ = tesla;
+    if (!tesla) { std::lock_guard<std::mutex> l(event_m_); latest_rgb_.reset(); }
+    if (tesla && now - last_tesla_t_ >= 0.03) {
       last_tesla_t_ = now;
-      std::string j = acd::telemetry_tesla_json(loop_->telemetry(true, now));
+      const auto frame = loop_->telemetry(true, now);
+      std::string source;
+      { std::lock_guard<std::mutex> l(status_m_); source = lane_source_; }
+      if (const auto event = events_.update(frame, source)) capture_event(*event, now);
+      std::string j = acd::telemetry_tesla_json(frame);
       if (!j.empty() && j.back() == '}') {
         const bool can_reset_camera = !camera_reset_path_.empty() && loop_->camera_reset_allowed(now, camera_reset_vesc_required_);
         std::lock_guard<std::mutex> l(status_m_);
@@ -1196,7 +1238,15 @@ private:
              "\",\"state\":\"" + json_escape(tunnel_state_) + "\"}";
         j += ",\"camera_reset_supported\":" + std::string(!camera_reset_path_.empty() ? "true" : "false") +
              ",\"camera_reset_allowed\":" + (can_reset_camera ? "true" : "false") +
-             ",\"camera_reset_pending\":" + (camera_reset_at_.load() > 0.0 ? "true" : "false") + "}";
+             ",\"camera_reset_pending\":" + (camera_reset_at_.load() > 0.0 ? "true" : "false");
+        if (event_id_ > 0) {
+          std::ostringstream e;
+          e << std::fixed << std::setprecision(2) << ",\"event\":{\"id\":" << event_id_ << ",\"label\":\"" << event_label_
+            << "\",\"age_s\":" << now - event_t_ << ",\"rgb\":" << (event_rgb_ ? "true" : "false")
+            << ",\"ir\":" << (event_ir_ ? "true" : "false") << "}";
+          j += e.str();
+        }
+        j += "}";
       }
       web_->publish_tesla(std::move(j));
     }
@@ -1581,6 +1631,15 @@ private:
   std::atomic<bool> tunnel_view_{false};                    // 터널 안: 웹 카메라·BEV 원본을 IR로
   std::atomic<double> last_ir_bev_t_{-1e9};
   std::chrono::steady_clock::time_point last_ir_camera_at_{};
+  // 테슬라 프리뷰 이벤트 (웹 타이머 스레드에서만 쓴다, latest_rgb_만 카메라 스레드와 나눔)
+  acd::DriveEvents events_;
+  std::atomic<bool> tesla_wanted_{false};
+  std::mutex event_m_;
+  std::shared_ptr<const bev_handoff::DirectCameraFrame> latest_rgb_;
+  long long event_id_{0};
+  std::string event_label_;
+  double event_t_{-1e9};
+  bool event_rgb_{false}, event_ir_{false};
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr ir_bev_sub_;
   rclcpp::TimerBase::SharedPtr ir_camera_timer_;
   std::thread inspect_thread_, depth_thread_, bev_thread_, param_dump_thread_;

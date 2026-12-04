@@ -27,6 +27,8 @@ const VEHICLE_MATCH_GAP_S = 1;
 const VEHICLE_STEP_M = .08;       // 차량 방향을 갱신하는 최소 이동 거리
 const VEHICLE_TURN_BLEND = .5;    // 이동 방향으로 돌아가는 비율 (갱신마다)
 const DEFAULT_LANE_WIDTH_M = .7;
+const EVENT_SHOW_MS = 2000;       // 이벤트 사진을 또렷하게 보여 주는 시간, 그 뒤 흐려지며 사라짐
+const EVENT_FADE_MS = 800;
 const READY_LABEL = {
   attitude_ok: '카메라 자세', lane_model_ready: '차선 모델', yolo_model_ready: 'YOLO 모델',
   vesc_connected: 'VESC', erpm_fresh: 'ERPM', lane_fresh: '차선 입력', client_alive: '브라우저',
@@ -406,6 +408,7 @@ function rowOf(f) {
 
 function onFrame(f) {
   renderStatus(f);
+  if (f.event) onEvent(f.event);
   const row = rowOf(f);
   if (!row) return;
   const last = rows.at(-1);
@@ -569,6 +572,43 @@ function renderSettings(f) {
   ].map(([key, value]) => `<span>${key} <b>${value}</b></span>`).join('');
 }
 
+// 이벤트 사진: 새 이벤트면 사진을 받아 바로 덮어쓰고, 2초 뒤 흐려지며 사라진다.
+// 페이지를 연 시점에 이미 지난 이벤트(2초 넘음)는 보여 주지 않는다
+let eventId = null, eventTimers = [];
+function snapshotUrl(name, id) {
+  return DEMO_URL ? `../demo/camera.jpg?id=${id}` : `/api/snapshot/${name}.jpg?id=${id}`;
+}
+function onEvent(event) {
+  if (event.id===eventId) return;
+  const first = eventId===null;
+  eventId = event.id;
+  if (first && event.age_s>EVENT_SHOW_MS/1000) return;
+  const id = event.id;
+  const load = (img, name, wanted) => new Promise(resolve => {
+    if (!wanted) { resolve(false); return; }
+    const next = new Image();
+    next.onload = () => resolve(next.src);
+    next.onerror = () => resolve(false);
+    next.src = snapshotUrl(name, id);
+  });
+  Promise.all([load($('eventRgb'), 'rgb', event.rgb), load($('eventIr'), 'ir', event.ir)]).then(([rgb, ir]) => {
+    if (eventId!==id) return;   // 그 사이 더 새 이벤트가 왔다
+    for (const timer of eventTimers) clearTimeout(timer);
+    const shot = $('eventShot');
+    shot.classList.remove('fading');
+    $('eventLabel').textContent = event.label;
+    for (const [img, src] of [[$('eventRgb'), rgb], [$('eventIr'), ir]]) {
+      img.hidden = !src;
+      if (src) img.src = src;
+    }
+    shot.hidden = false;
+    eventTimers = [
+      setTimeout(() => shot.classList.add('fading'), EVENT_SHOW_MS),
+      setTimeout(() => { shot.hidden = true; shot.classList.remove('fading'); }, EVENT_SHOW_MS+EVENT_FADE_MS),
+    ];
+  });
+}
+
 function showReason(text) {
   $('reason').textContent = text;
   $('reason').dataset.local = text ? '1' : '';
@@ -624,19 +664,26 @@ async function runDemo(url) {
   const start = performance.now()/1000;
   const duration = frames.at(-1)[0];
   let index = 0, lap = 0;
+  // 데모 이벤트: 앞차 뒤 정차 → 앞차 이탈 → 빨간불 정지 (사진은 기존 웹 GUI 데모 컬러 영상만, IR 없음)
+  let demoEvent = 0, demoState = {};
+  const emit = label => ({id:++demoEvent, label, age_s:0, rgb:true, ir:false});
   setLink(true);
   setInterval(() => {
     const now = performance.now()/1000-start-lap*(duration+1);
-    if (now>duration+1) { lap++; index = 0; resetScene(); return; }
+    if (now>duration+1) { lap++; index = 0; demoState = {}; resetScene(); return; }
     while (index<frames.length && frames[index][0]<=now) {
       const [t, x, y, yaw, speed, yawRate, state, mode, left, right, center, plan, , vehicles = [], signals = []] = frames[index];
       const cos = Math.cos(yaw), sin = Math.sin(yaw);
       const local = ([wx, wy]) => [(wx-x)*cos+(wy-y)*sin, -(wx-x)*sin+(wy-y)*cos];
       const ahead = signals.map(([, sx, sy]) => local([sx, sy])[0]-frontM()).find(m => m>-1);
+      let event;
+      if (!demoState.lead && vehicles.length && speed<.01) { demoState.lead = true; event = emit('STOPPED FOR LEAD'); }
+      else if (demoState.lead && !demoState.left && !vehicles.length) { demoState.left = true; event = emit('LEAD VEHICLE LEFT'); }
+      else if (!demoState.red && signals.length && state==='STOPPING' && speed<.01) { demoState.red = true; event = emit('RED LIGHT STOP'); }
       onFrame({tesla:true, t:t+lap*(duration+1), pose:[x, y, yaw], speed, yaw_rate:yawRate, state, plan_mode:mode, mode:'drive',
         left, right, path:center, plan, cones:[], vehicles:vehicles.map(([, vx, vy]) => [...local([vx, vy]), .5, .3]),
         traffic:{enabled:true, signal:noLight ? 'none' : signals[0]?.[4] ?? 'none', light_seen:!noLight && signals.length>0, ...(ahead!==undefined && {line_m:ahead})},
-        readiness:{attitude_ok:true, lane_model_ready:true}, joystick:true, inspection:{attitude:{status:'PASS', height_m:.2, roll_deg:0, pitch_down_deg:20}, models:[]}});
+        readiness:{attitude_ok:true, lane_model_ready:true}, joystick:true, ...(event && {event}), inspection:{attitude:{status:'PASS', height_m:.2, roll_deg:0, pitch_down_deg:20}, models:[]}});
       index += 2;   // 60 Hz 기록 → 30 Hz 텔레메트리
     }
   }, 33);
