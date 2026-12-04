@@ -31,7 +31,11 @@ void TrafficStopper::on_signal(TrafficSignal sig, double t) {
   streak_n_ = sig == streak_sig_ ? streak_n_ + 1 : 1;
   streak_sig_ = sig;
   if (sig == TrafficSignal::Unknown || streak_n_ < std::max(1, p_.signal_confirm)) return;
-  if (sig == TrafficSignal::Red) red_t_ = std::max(red_t_, t);
+  if (sig == TrafficSignal::Red) {
+    // 초록불 다음이거나 빨간불을 한동안(dilemma_window) 못 봤으면 새 빨간불
+    if (green_t_ > red_t_ || t - red_t_ > p_.dilemma_window) red_onset_t_ = t;
+    red_t_ = std::max(red_t_, t);
+  }
   if (sig == TrafficSignal::Green) green_t_ = std::max(green_t_, t);
   last_sig_ = sig;
   sig_t_ = std::max(sig_t_, t);
@@ -79,20 +83,27 @@ const TrafficState & TrafficStopper::update(double m, double t, double dist, dou
   // 통과 상태: 그 정지선을 지나거나(또는 놓치거나) 초록불이면 끝
   if (s_.passing && (!s_.line_tracked || s_.line_m < -p_.pass_overshoot || green)) s_.passing = false;
 
-  // 정지 시작: 빨간불 + 추적 중인 정지선. 설 수 없는 거리면 통과
+  // 정지 시작: 빨간불 + 추적 중인 정지선. 설 수 없는 거리면 초록 → 빨강 전환일 때만 통과, 아니면 급정지
   if (!s_.committed && !s_.passing && s_.red_pending && s_.line_tracked && s_.line_m > -0.05) {
+    const bool from_green = green_t_ > -1e8 && green_t_ < red_onset_t_ && red_onset_t_ - green_t_ <= p_.dilemma_window;
     if (stop_distance(v) <= s_.line_m + p_.pass_tolerance) s_.committed = true;
-    else s_.passing = true;
+    else if (from_green) s_.passing = true;
+    else s_.committed = s_.hard_stop = true;
   }
   if (s_.committed && green) { s_.committed = false; s_.holding = false; s_.red_pending = false; }   // 초록불 → 바로 출발
-  if (s_.committed && s_.line_m < -p_.pass_overshoot) { s_.committed = false; s_.holding = false; }  // 다른 선이었음 (이미 한참 지남)
-  if (!s_.committed) s_.holding = false;
+  // 다른 선이었음 (이미 한참 지남). 급정지는 정지선을 넘어 서도 초록불까지 유지
+  if (s_.committed && !s_.hard_stop && s_.line_m < -p_.pass_overshoot) { s_.committed = false; s_.holding = false; }
+  if (!s_.committed) s_.holding = s_.hard_stop = false;
   s_.cap = s_.committed ? cap_for(v) : std::numeric_limits<double>::infinity();
   return s_;
 }
 
 double TrafficStopper::cap_for(double v) {
   if (s_.holding) return 0.0;
+  if (s_.hard_stop) {   // 상한 0 → 속도 초과로 비상 제동. 선 자리에서 정지 유지 (다시 다가가지 않음)
+    if (std::abs(v) < 0.05) s_.holding = true;
+    return 0.0;
+  }
   const double bumper = s_.line_m;
   const double aim = bumper - p_.stop_margin;
   const bool stopped = std::abs(v) < 0.05;

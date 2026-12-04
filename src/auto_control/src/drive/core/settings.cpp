@@ -273,6 +273,7 @@ void register_params(ParamRegistry & r) {
   t("신호등·정지선", "traffic.red_memory_m", "빨간불을 본 뒤 정지선을 찾으며 달리는 거리", "m", 0.5, 20, 4.0);
   t("신호등·정지선", "traffic.max_decel_mps2", "통과 판정용 최대 감속도 (비상 제동 포함 실제로 낼 수 있는 값)", "m/s²", 0.2, 5, 1.0);
   t("신호등·정지선", "traffic.pass_tolerance_m", "못 설 거리 판정 여유 (예상 정지 거리 > 정지선 + 이 값이면 통과)", "m", 0, 0.5, 0.05);
+  t("신호등·정지선", "traffic.dilemma_window_sec", "못 설 거리면 통과: 빨간불 직전 이 시간 안에 초록불을 봤을 때만 (아니면 급정지)", "s", 0, 10, 2.0);
   t("신호등·정지선", "traffic.stop_range_max_m", "허용 정차 범위 (앞범퍼가 정지선 앞 0~이 거리)", "m", 0.05, 1.0, 0.30);
   t("신호등·정지선", "traffic.stop_margin_m", "목표 정차점 (정지선 앞 이 거리)", "m", 0, 0.5, 0.20);
   t("신호등·정지선", "traffic.decel_mps2", "감속 계획 (staged. duty-only는 duty_only 계획 감속도와 작은 쪽)", "m/s²", 0.1, 3, 0.8);
@@ -439,6 +440,7 @@ Settings settings_from(const ParamRegistry & r) {
   s.traffic.signal_confirm = int(std::lround(g("traffic.signal_confirm_frames")));
   s.traffic.red_memory_m = g("traffic.red_memory_m");
   s.traffic.pass_tolerance = g("traffic.pass_tolerance_m");
+  s.traffic.dilemma_window = g("traffic.dilemma_window_sec");
   s.traffic.max_decel = g("traffic.max_decel_mps2");
   s.traffic_min_saturation = int(std::lround(g("traffic.color_min_saturation")));
   s.traffic_min_value = int(std::lround(g("traffic.color_min_value")));

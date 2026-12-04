@@ -128,16 +128,56 @@ TEST(single_red_frame_is_not_confirmed) {   // 정책 5: 연속 3프레임
   CHECK(!s.committed);
 }
 
-TEST(too_close_to_stop_passes_the_line) {   // 정책 3
+TEST(too_close_to_stop_passes_the_line_after_green_turns_red) {   // 정책 3: 초록 → 빨강 전환만 통과
   TrafficStopper ts; ts.set_params(TrafficParams{});   // 최대 감속 1.0, 1.5 m/s: 정지 거리 0.15 + 1.13 = 1.28 m > 정지선 0.5 m
   double t = 0, d = 0;
   TrafficState s;
-  for (int k = 0; k < 5; ++k) { ts.on_signal(TrafficSignal::Red, t); s = ts.update(0.6 - d, t, d, 1.5); t += 0.02; d += 0.03; }
+  for (int k = 0; k < 10; ++k) { ts.on_signal(TrafficSignal::Green, t); ts.update(kNaN, t, d, 1.5); t += 0.02; d += 0.03; }
+  for (int k = 0; k < 5; ++k) { ts.on_signal(TrafficSignal::Red, t); s = ts.update(0.6 - d + 0.3, t, d, 1.5); t += 0.02; d += 0.03; }
   CHECK(s.passing);
   CHECK(!s.committed);
   CHECK(std::isinf(s.cap));
-  for (int k = 0; k < 40; ++k) { ts.on_signal(TrafficSignal::Red, t); s = ts.update(0.6 - d > 0.1 ? 0.6 - d : kNaN, t, d, 1.5); t += 0.02; d += 0.03; }
+  for (int k = 0; k < 40; ++k) { ts.on_signal(TrafficSignal::Red, t); s = ts.update(0.9 - d > 0.1 ? 0.9 - d : kNaN, t, d, 1.5); t += 0.02; d += 0.03; }
   CHECK(!s.committed);   // 지나가는 동안 다시 정지하지 않음
+}
+
+TEST(too_close_after_an_old_green_still_hard_stops) {   // 초록불이 dilemma_window보다 오래전이면 전환으로 보지 않음
+  TrafficStopper ts; ts.set_params(TrafficParams{});
+  double t = 0, d = 0;
+  TrafficState s;
+  for (int k = 0; k < 10; ++k) { ts.on_signal(TrafficSignal::Green, t); ts.update(kNaN, t, d, 1.5); t += 0.02; }
+  for (int k = 0; k < 150; ++k) { ts.on_signal(TrafficSignal::Unknown, t); ts.update(kNaN, t, d, 1.5); t += 0.02; }   // 3 s 못 봄
+  for (int k = 0; k < 5; ++k) { ts.on_signal(TrafficSignal::Red, t); s = ts.update(0.6 - d, t, d, 1.5); t += 0.02; d += 0.03; }
+  CHECK(!s.passing);
+  CHECK(s.committed);
+  CHECK(s.hard_stop);
+}
+
+TEST(red_first_seen_too_close_hard_stops_and_holds_past_the_line) {   // 신호를 못 보다가 처음 본 게 빨간불: 급정지
+  TrafficStopper ts; ts.set_params(TrafficParams{});
+  double t = 0, d = 0, v = 1.5;
+  TrafficState s;
+  for (int k = 0; k < 20; ++k) { ts.on_signal(TrafficSignal::Unknown, t); ts.update(kNaN, t, d, v); t += 0.02; d += v * 0.02; }
+  for (int k = 0; k < 5; ++k) { ts.on_signal(TrafficSignal::Red, t); s = ts.update(1.0 - d, t, d, v); t += 0.02; d += v * 0.02; }
+  CHECK(s.committed);
+  CHECK(s.hard_stop);
+  CHECK(!s.passing);
+  CHECK_NEAR(s.cap, 0.0, 1e-12);   // 상한 0: 속도 초과로 비상 제동
+  // 0.8 m/s²로 서면 정지선을 넘는다. 넘어도 정지를 풀지 않고 그 자리에서 초록불까지
+  for (int k = 0; k < 500; ++k) {
+    ts.on_signal(TrafficSignal::Unknown, t);
+    s = ts.update(kNaN, t, d, v);
+    v = std::max(0.0, v - 0.8 * 0.02);
+    t += 0.02; d += v * 0.02;
+  }
+  CHECK(1.0 - d - 0.05 < -0.3);   // 정지선을 0.3 m 넘게 지나 섰다
+  CHECK(s.committed);
+  CHECK(s.holding);
+  CHECK_NEAR(s.cap, 0.0, 1e-12);
+  for (int k = 0; k < 3; ++k) { ts.on_signal(TrafficSignal::Green, t); s = ts.update(kNaN, t, d, 0.0); t += 0.02; }
+  CHECK(!s.committed);
+  CHECK(!s.hard_stop);
+  CHECK(std::isinf(s.cap));
 }
 
 TEST(committed_stop_keeps_line_by_distance_and_waits_for_green) {   // 정책 4·6
