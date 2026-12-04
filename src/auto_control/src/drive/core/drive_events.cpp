@@ -28,7 +28,10 @@ std::optional<std::string> DriveEvents::update(const TelemetryFrame & f, const s
     }
     // 회피: 중앙선 추종(center)·대체 경로가 아닌 계획으로 바뀌는 순간
     const bool avoiding = f.plan_mode != "center" && f.plan_mode != "fallback";
-    if (avoiding && !avoiding_ && driving_) fire("AVOIDANCE START");
+    if (avoiding && !avoiding_ && driving_ && f.t - avoid_last_t_ >= kAvoidGapS) {
+      avoid_last_t_ = f.t;
+      fire("AVOIDANCE START");
+    }
     avoiding_ = avoiding;
     // 앞차: 찾은 순간 한 번, 그 차가 kLeadGoneS 동안 안 보이면 사라짐 (그 사이 다시 보여도 같은 차로 본다)
     if (f.lead.active) {

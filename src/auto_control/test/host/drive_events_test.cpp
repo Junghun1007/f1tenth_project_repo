@@ -51,8 +51,25 @@ TEST(avoidance_start_only_when_leaving_centre_following) {
   CHECK(run(e, f) == "");                        // 회피 중 계획 종류만 바뀜
   f.plan_mode = "center";
   CHECK(run(e, f) == "");
-  f.plan_mode = "lane-tight";
+  f.t = 2.5; f.plan_mode = "lane-tight";
   CHECK(run(e, f) == "AVOIDANCE START");
+}
+
+TEST(avoidance_start_at_most_once_per_two_seconds) {
+  DriveEvents e;
+  auto f = driving(1.0);
+  f.t = 0.0;
+  CHECK(run(e, f) == "");
+  f.t = 0.1; f.plan_mode = "lane";
+  CHECK(run(e, f) == "AVOIDANCE START");
+  f.t = 0.5; f.plan_mode = "center";
+  CHECK(run(e, f) == "");
+  f.t = 1.0; f.plan_mode = "lane";
+  CHECK(run(e, f) == "");                        // 2초 안: 다시 내지 않음
+  f.t = 1.5; f.plan_mode = "center";
+  CHECK(run(e, f) == "");
+  f.t = 2.2; f.plan_mode = "lane";
+  CHECK(run(e, f) == "AVOIDANCE START");         // 2초 지남
 }
 
 TEST(lead_vehicle_once_until_it_is_gone) {
