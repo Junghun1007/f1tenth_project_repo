@@ -188,6 +188,7 @@ button, summary { cursor: pointer; }
   font-weight: 600;
 }
 .tabs button[aria-selected=true] { background: var(--blue); color: #fff; }
+.tabs .fullscreen { min-width: 0; margin-left: 4px; border-left: 1px solid var(--line); border-radius: 0 7px 7px 0; }
 .settings {
   position: absolute;
   z-index: 4;

@@ -642,6 +642,21 @@ function bind() {
     const reply = await post('/api/mode', {mode:button.dataset.mode});
     if (!reply.ok) showReason(reply.reason);
   }));
+  // 전체화면: 버튼 또는 F 키 (Esc로 나감). Electron 런처에서는 창 전체로 커진다
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else document.documentElement.requestFullscreen?.().catch(error => showReason('전체화면을 쓸 수 없습니다: '+error.message));
+  };
+  $('btnFullscreen').addEventListener('click', toggleFullscreen);
+  document.addEventListener('keydown', event => {
+    if ((event.key==='f' || event.key==='F') && !event.metaKey && !event.ctrlKey && !event.altKey &&
+      !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) toggleFullscreen();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const on = Boolean(document.fullscreenElement);
+    $('btnFullscreen').setAttribute('aria-pressed', String(on));
+    $('btnFullscreen').textContent = on ? '⛶ 전체화면 끝' : '⛶ 전체화면';
+  });
   const tabs = {tabDrive:'driveTab', tabSettings:'settingsTab'};
   for (const [tab, panel] of Object.entries(tabs)) {
     $(tab).addEventListener('click', () => {

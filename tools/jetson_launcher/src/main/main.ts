@@ -19,6 +19,17 @@ let webUrl: string | null = null;
 let webBounds: Bounds | null = null;
 // 웹 GUI 탭에서 열 경로 (시작 옵션 web_view): "" 기존 웹 GUI, "tesla/" 테슬라 프리뷰
 let webPath = "";
+let htmlFullscreen = false;
+function applyWebBounds() {
+  if (!win || !webView || !webBounds) return;
+  if (htmlFullscreen) {
+    const { width, height } = win.getContentBounds();
+    webView.setBounds({ x: 0, y: 0, width, height });
+    return;
+  }
+  const b = webBounds;
+  webView.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+}
 const pageUrl = () => (webUrl ? new URL(webPath, webUrl).toString() : null);
 
 const store = new ProfileStore(join(app.getPath("userData"), "profiles.json"));
@@ -76,6 +87,15 @@ function ensureWebView(): WebContentsView {
     shell.openExternal(url);
     return { action: "deny" };
   });
+  // 웹 페이지 전체화면 (테슬라 프리뷰의 전체화면 버튼): 창이 전체화면이 되고, 웹 보기를 탭 영역이 아니라 창 전체로 키운다
+  webView.webContents.on("enter-html-full-screen", () => {
+    htmlFullscreen = true;
+    applyWebBounds();
+  });
+  webView.webContents.on("leave-html-full-screen", () => {
+    htmlFullscreen = false;
+    applyWebBounds();
+  });
   return webView;
 }
 
@@ -119,7 +139,7 @@ ipcMain.on("web:show", (_e, b: Bounds) => {
     // 탭을 오갈 때마다 새로 고치지 않도록, 주소가 바뀐 경우에만 불러온다
     if (webUrl && v.webContents.getURL() !== pageUrl()) v.webContents.loadURL(pageUrl()!).catch(() => {});
   }
-  v.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  applyWebBounds();
 });
 ipcMain.on("web:hide", () => {
   webBounds = null;
@@ -141,6 +161,7 @@ function createWindow() {
     webPreferences: { preload: join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
   win.loadFile(join(__dirname, "renderer", "index.html"));
+  win.on("resize", () => { if (htmlFullscreen) applyWebBounds(); });   // 전체화면 전환 애니메이션 뒤 크기 맞춤
   if (SMOKE_DIR) win.webContents.once("did-finish-load", () => runSmoke(win!, SMOKE_DIR, () => webView));
   win.on("minimize", () => service.setSlow(true));
   win.on("restore", () => service.setSlow(false));
