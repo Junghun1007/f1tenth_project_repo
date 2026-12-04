@@ -1168,12 +1168,14 @@ private:
     servo_pub_->publish(v);
   }
 
-  // 테슬라 프리뷰 이벤트 사진: 최신 컬러(1초 안)·IR(1초 안) 원본을 320 폭 JPEG로 (이벤트 때만, 웹 타이머 스레드)
-  void capture_event(const std::string & label, double now) {
-    constexpr int kW = 320;
+  // 테슬라 프리뷰 이벤트 사진: 최신 컬러(1초 안)·IR(1초 안) 원본을 JPEG로 (이벤트 때만, 웹 타이머 스레드).
+  // 터널 안(차선 입력 IR)에서는 IR 한 장만: 컬러 카메라도 IR과 같은 장면이라 두 장이 겹쳐 보인다
+  void capture_event(const std::string & label, const std::string & lane_source, double now) {
+    constexpr int kW = 640;   // 화면에 최대 600 px로 보여 준다
+    const bool ir_only = lane_source == "IR" || tunnel_view_.load();
     std::vector<std::uint8_t> rgb_jpeg, ir_jpeg;
     std::shared_ptr<const bev_handoff::DirectCameraFrame> rgb;
-    { std::lock_guard<std::mutex> l(event_m_); rgb = latest_rgb_; }
+    if (!ir_only) { std::lock_guard<std::mutex> l(event_m_); rgb = latest_rgb_; }
     if (rgb && rgb->nv12 && rgb->width > 0 && now - steady_sec(rgb->captured_at) <= 1.0) {
       const int h = int(std::lround(double(kW) * rgb->height / rgb->width)) & ~1;
       const cv::Mat y(rgb->height, rgb->width, CV_8UC1, const_cast<std::uint8_t *>(rgb->nv12), rgb->stride);
@@ -1227,7 +1229,7 @@ private:
       const auto frame = loop_->telemetry(true, now);
       std::string source;
       { std::lock_guard<std::mutex> l(status_m_); source = lane_source_; }
-      if (const auto event = events_.update(frame, source)) capture_event(*event, now);
+      if (const auto event = events_.update(frame, source)) capture_event(*event, source, now);
       std::string j = acd::telemetry_tesla_json(frame);
       if (!j.empty() && j.back() == '}') {
         const bool can_reset_camera = !camera_reset_path_.empty() && loop_->camera_reset_allowed(now, camera_reset_vesc_required_);

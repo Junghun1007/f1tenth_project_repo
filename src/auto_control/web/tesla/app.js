@@ -583,6 +583,7 @@ function onEvent(event) {
   const first = eventId===null;
   eventId = event.id;
   if (first && event.age_s>EVENT_SHOW_MS/1000) return;
+  if (!event.rgb && !event.ir) return;   // 사진이 하나도 없으면 띄우지 않는다
   const id = event.id;
   const load = (img, name, wanted) => new Promise(resolve => {
     if (!wanted) { resolve(false); return; }
@@ -592,7 +593,7 @@ function onEvent(event) {
     next.src = snapshotUrl(name, id);
   });
   Promise.all([load($('eventRgb'), 'rgb', event.rgb), load($('eventIr'), 'ir', event.ir)]).then(([rgb, ir]) => {
-    if (eventId!==id) return;   // 그 사이 더 새 이벤트가 왔다
+    if (eventId!==id || (!rgb && !ir)) return;   // 그 사이 더 새 이벤트가 왔거나, 사진을 받지 못했다
     for (const timer of eventTimers) clearTimeout(timer);
     const shot = $('eventShot');
     shot.classList.remove('fading');
@@ -679,7 +680,7 @@ async function runDemo(url) {
   const start = performance.now()/1000;
   const duration = frames.at(-1)[0];
   let index = 0, lap = 0;
-  // 데모 이벤트: 앞차 뒤 정차 → 앞차 이탈 → 빨간불 정지 (사진은 기존 웹 GUI 데모 컬러 영상만, IR 없음)
+  // 데모 이벤트: 앞차 검출 → 앞차 이탈 → 빨간불 정지 (사진은 기존 웹 GUI 데모 컬러 영상만, IR 없음)
   let demoEvent = 0, demoState = {};
   const emit = label => ({id:++demoEvent, label, age_s:0, rgb:true, ir:false});
   setLink(true);
@@ -692,7 +693,7 @@ async function runDemo(url) {
       const local = ([wx, wy]) => [(wx-x)*cos+(wy-y)*sin, -(wx-x)*sin+(wy-y)*cos];
       const ahead = signals.map(([, sx, sy]) => local([sx, sy])[0]-frontM()).find(m => m>-1);
       let event;
-      if (!demoState.lead && vehicles.length && speed<.01) { demoState.lead = true; event = emit('STOPPED FOR LEAD'); }
+      if (!demoState.lead && vehicles.length) { demoState.lead = true; event = emit('LEAD VEHICLE'); }
       else if (demoState.lead && !demoState.left && !vehicles.length) { demoState.left = true; event = emit('LEAD VEHICLE LEFT'); }
       else if (!demoState.red && signals.length && state==='STOPPING' && speed<.01) { demoState.red = true; event = emit('RED LIGHT STOP'); }
       onFrame({tesla:true, t:t+lap*(duration+1), pose:[x, y, yaw], speed, yaw_rate:yawRate, state, plan_mode:mode, mode:'drive',

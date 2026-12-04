@@ -55,20 +55,25 @@ TEST(avoidance_start_only_when_leaving_centre_following) {
   CHECK(run(e, f) == "AVOIDANCE START");
 }
 
-TEST(stopped_for_lead_then_lead_left) {
+TEST(lead_vehicle_once_until_it_is_gone) {
   DriveEvents e;
   auto f = driving(0.8);
-  f.lead.active = true;
+  f.t = 0.0;
   CHECK(run(e, f) == "");
-  f.lead.holding = true;
-  f.vehicle.speed = 0.0;
-  CHECK(run(e, f) == "STOPPED FOR LEAD");
-  f.lead.holding = false;
-  f.vehicle.speed = 0.6;                          // 앞차를 따라 출발
+  f.t = 0.1; f.lead.active = true;
+  CHECK(run(e, f) == "LEAD VEHICLE");             // 찾은 순간 (정지 전)
+  f.t = 0.2; f.lead.holding = true; f.vehicle.speed = 0.0;
+  CHECK(run(e, f) == "");                         // 서도 다시 내지 않음
+  f.t = 0.3; f.lead.active = false;
+  CHECK(run(e, f) == "");                         // 잠깐 놓침
+  f.t = 0.8; f.lead.active = true;
+  CHECK(run(e, f) == "");                         // 같은 차
+  f.t = 1.0; f.lead.active = false;
   CHECK(run(e, f) == "");
-  f.lead.active = false;                          // 앞차가 도로를 벗어남
-  CHECK(run(e, f) == "LEAD VEHICLE LEFT");
-  CHECK(run(e, f) == "");
+  f.t = 2.1;
+  CHECK(run(e, f) == "LEAD VEHICLE LEFT");        // 1초 넘게 없음
+  f.t = 2.2; f.lead.active = true;
+  CHECK(run(e, f) == "LEAD VEHICLE");             // 다음 앞차
 }
 
 TEST(no_drive_events_while_not_driving) {

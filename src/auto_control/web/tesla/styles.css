@@ -103,11 +103,13 @@ button, summary { cursor: pointer; }
   left: 22px;
   display: grid;
   gap: 4px;
-  width: min(240px, 34vw);
+  /* 240 px의 2.5배. 두 장이 세로로 화면 안에 들어가게 높이로도 제한 (사진 16:10) */
+  width: min(600px, 46vw, calc((100vh - 190px) * .8));
   opacity: 1;
 }
+.event-shot[hidden] { display: none; }
 .event-shot.fading { opacity: 0; transition: opacity .8s ease; }
-.event-shot b { font-size: 11px; letter-spacing: .04em; }
+.event-shot b { font-size: 16px; letter-spacing: .04em; }
 .event-shot img { display: block; width: 100%; border-radius: 4px; }
 .event-shot img[hidden] { display: none; }
 

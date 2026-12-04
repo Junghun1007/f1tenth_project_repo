@@ -16,7 +16,7 @@ std::optional<std::string> DriveEvents::update(const TelemetryFrame & f, const s
   source_ = lane_source;
 
   if (!driving) {   // 자율주행이 아닐 때는 정지·추종·회피 이벤트를 새로 시작한다
-    red_stopped_ = lead_stopped_ = avoiding_ = false;
+    red_stopped_ = lead_seen_ = avoiding_ = false;
   } else {
     // 신호: 빨간불 정지 유지 중 섰을 때, 그 뒤 정지가 풀리고 다시 움직일 때
     if (!red_stopped_ && f.traffic.committed && v < kStoppedMps) {
@@ -30,12 +30,15 @@ std::optional<std::string> DriveEvents::update(const TelemetryFrame & f, const s
     const bool avoiding = f.plan_mode != "center" && f.plan_mode != "fallback";
     if (avoiding && !avoiding_ && driving_) fire("AVOIDANCE START");
     avoiding_ = avoiding;
-    // 앞차: 앞차 때문에 섰을 때, 그 앞차가 없어졌을 때
-    if (!lead_stopped_ && f.lead.active && f.lead.holding && v < kStoppedMps) {
-      lead_stopped_ = true;
-      fire("STOPPED FOR LEAD");
-    } else if (lead_stopped_ && !f.lead.active) {
-      lead_stopped_ = false;
+    // 앞차: 찾은 순간 한 번, 그 차가 kLeadGoneS 동안 안 보이면 사라짐 (그 사이 다시 보여도 같은 차로 본다)
+    if (f.lead.active) {
+      lead_last_t_ = f.t;
+      if (!lead_seen_) {
+        lead_seen_ = true;
+        fire("LEAD VEHICLE");
+      }
+    } else if (lead_seen_ && f.t - lead_last_t_ >= kLeadGoneS) {
+      lead_seen_ = false;
       fire("LEAD VEHICLE LEFT");
     }
   }
