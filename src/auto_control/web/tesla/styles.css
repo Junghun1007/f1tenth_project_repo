@@ -103,8 +103,8 @@ button, summary { cursor: pointer; }
   left: 22px;
   display: grid;
   gap: 4px;
-  /* 240 px의 2.5배. 두 장이 세로로 화면 안에 들어가게 높이로도 제한 (사진 16:10) */
-  width: min(600px, 46vw, calc((100vh - 190px) * .8));
+  /* 화면 왼쪽 위 약 35% × 30% 영역 (사진 16:10이라 높이 30vh = 폭 48vh). 고정 px 상한 없이 화면 크기에 맞춘다 */
+  width: min(35vw, 48vh);
   opacity: 1;
 }
 .event-shot[hidden] { display: none; }

@@ -85,4 +85,6 @@ TEST(no_drive_events_while_not_driving) {
   f.plan_mode = "lane";
   CHECK(run(e, f) == "");
   CHECK(run(e, f) == "");
+  CHECK(run(e, f, "IR") == "");                  // 수동일 때 터널도 알리지 않음
+  CHECK(run(e, f, "RGB") == "");
 }

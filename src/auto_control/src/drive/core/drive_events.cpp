@@ -8,8 +8,8 @@ std::optional<std::string> DriveEvents::update(const TelemetryFrame & f, const s
   const double v = f.vehicle.speed;
   const bool driving = f.state == "DRIVING" || f.state == "STOPPING";
 
-  // 터널: 차선 입력이 바뀌는 순간 (처음 본 값은 기준으로만)
-  if (!first_ && lane_source != source_) {
+  // 터널: 차선 입력이 바뀌는 순간 (처음 본 값은 기준으로만). 자율주행 중일 때만 알린다
+  if (driving && !first_ && lane_source != source_) {
     if (lane_source == "IR") fire("TUNNEL ENTRY");
     else if (source_ == "IR") fire("TUNNEL EXIT");
   }

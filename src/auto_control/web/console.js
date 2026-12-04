@@ -17,6 +17,23 @@ document.getElementById('appearance').onclick = event => {
   event.currentTarget.setAttribute('aria-pressed', String(dark));
 };
 
+// 전체화면: 버튼 또는 F 키 (입력칸에 글을 쓰는 중에는 무시). Esc로도 빠져나온다.
+const fullscreenButton = document.getElementById('fullscreen');
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+fullscreenButton.onclick = toggleFullscreen;
+document.addEventListener('keydown', event => {
+  if ((event.key === 'f' || event.key === 'F') && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) toggleFullscreen();
+});
+document.addEventListener('fullscreenchange', () => {
+  const on = Boolean(document.fullscreenElement);
+  fullscreenButton.setAttribute('aria-pressed', String(on));
+  fullscreenButton.textContent = on ? '⛶ 전체화면 끝' : '⛶ 전체화면';
+});
+
 // In preview mode requests are local and frames come from the repository fixture.
 // Live mode continues through the original same-origin HTTP, SSE and MJPEG paths.
 function createConsolePreview(query) {

@@ -1,4 +1,5 @@
 // 테슬라 프리뷰 이벤트: 텔레메트리 프레임이 바뀌는 순간을 찾아 이름(영어)을 붙인다. 이벤트마다 카메라 원본을 한 장 남긴다.
+// 자율주행 중(DRIVING·STOPPING)에만 낸다: 수동 조종·대기 중에는 어떤 이벤트도, 사진도 없다.
 //  RED LIGHT STOP    빨간불로 정지선 앞에 섰다        GREEN LIGHT GO      그 뒤 초록불에 다시 출발했다
 //  TUNNEL ENTRY      차선 입력이 RGB → IR             TUNNEL EXIT         IR → RGB
 //  AVOIDANCE START   계획이 중앙선 추종에서 회피 경로로
