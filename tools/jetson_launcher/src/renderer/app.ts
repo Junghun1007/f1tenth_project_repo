@@ -1,4 +1,4 @@
-import { AUTO_DRIVE_FIELDS } from "../core/autoDriveForm";
+import { AUTO_DRIVE_FIELDS, webViewPath } from "../core/autoDriveForm";
 import { rosCommand, sessionName } from "../core/commands";
 import { canStart } from "../core/conflicts";
 import type { Hardware, Preset, Profile, Reach, StatusSnapshot } from "../core/types";
@@ -301,7 +301,7 @@ function renderStartForm(statusOnly = false) {
             return h("label", { class: "check" }, cb, f.label);
           }
           if (f.type === "select") {
-            return h("label", {}, f.label, h("select", { "data-arg": "1", onchange: (e: Event) => { v[f.key] = (e.target as HTMLSelectElement).value; update(); } },
+            return h("label", {}, f.label, h("select", { ...(f.launcherOnly ? {} : { "data-arg": "1" }), onchange: (e: Event) => { v[f.key] = (e.target as HTMLSelectElement).value; update(); } },
               ...f.options!.map((o) => h("option", { value: o, selected: (v[f.key] ?? "") === o }, o || "(기본값)"))));
           }
           return h("label", {}, f.label, h("input", { "data-arg": "1", type: "text", inputmode: "decimal", placeholder: f.placeholder ?? "", value: String(v[f.key] ?? ""), oninput: (e: Event) => { v[f.key] = (e.target as HTMLInputElement).value; update(); } }));
@@ -341,6 +341,8 @@ async function start(p: Preset, defaults: boolean) {
   if (p.hardware.length && foreign.length &&
       !(await confirmBox("다른 실행이 있습니다", `앱 밖에서 실행 중인 ROS가 ${p.hardware.join("·")}를 쓰고 있을 수 있습니다:\n\n${foreign.join("\n")}\n\n그래도 시작할까요?`, "시작"))) return;
   await savePreset(p);
+  // 시작 옵션 web_view: 웹 GUI 탭에 열 화면 (launch 인자가 아니므로 '기본값으로 시작'에도 적용)
+  jl().web.setPath(p.form === "auto_drive" ? webViewPath(p.formValues ?? {}) : "");
   const r = await jl().session.start(profile.id, p.id, { useDefaults: defaults });
   if (!r.ok) alertBox("시작하지 못했습니다", r.error ?? "실패");
 }

@@ -212,3 +212,29 @@ TEST(lite_client_gets_only_lite_events_and_no_preview_or_streams) {
   c.Post("/api/view", R"({"client":"lite","lite":false,"preview":true})", "application/json");
   CHECK(!f.server->wants(now_sec(), true) && f.server->preview_wanted(now_sec()));
 }
+
+TEST(tesla_client_gets_only_tesla_events) {
+  Fixture f;
+  auto c = f.client();
+  c.Post("/api/view", R"({"client":"tesla","tesla":true,"lite":false,"preview":false})", "application/json");
+  const double now = now_sec();
+  CHECK(f.server->wants_tesla(now) && !f.server->wants(now, false) && !f.server->wants(now, true));
+  CHECK(!f.server->preview_wanted(now));
+  std::string got;
+  std::thread reader([&] {
+    auto r = f.client();
+    r.Get("/api/events?tesla=1", [&](const char * data, size_t n) {
+      got.append(data, n);
+      return got.find("\"scene\"") == std::string::npos;
+    });
+  });
+  for (int k = 0; k < 40 && got.find("scene") == std::string::npos; ++k) {
+    f.server->publish_telemetry(R"({"state":"full-heavy"})");
+    f.server->publish_telemetry(R"({"state":"lite"})", true);
+    f.server->publish_tesla(R"({"state":"scene"})");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  reader.join();
+  CHECK(got.find("data: {\"state\":\"scene\"}") != std::string::npos);
+  CHECK(got.find("full-heavy") == std::string::npos && got.find("lite") == std::string::npos);
+}

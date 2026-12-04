@@ -17,6 +17,9 @@ let win: BrowserWindow | null = null;
 let webView: WebContentsView | null = null;
 let webUrl: string | null = null;
 let webBounds: Bounds | null = null;
+// 웹 GUI 탭에서 열 경로 (시작 옵션 web_view): "" 기존 웹 GUI, "tesla/" 테슬라 프리뷰
+let webPath = "";
+const pageUrl = () => (webUrl ? new URL(webPath, webUrl).toString() : null);
 
 const store = new ProfileStore(join(app.getPath("userData"), "profiles.json"));
 const knownHosts = new KnownHosts(join(app.getPath("userData"), "known_hosts.json"));
@@ -33,7 +36,7 @@ const service = new LauncherService({
   webUrl: (url) => {
     webUrl = url;
     send("web-url", url);
-    if (webView && url && webBounds) webView.webContents.loadURL(url).catch(() => {});
+    if (webView && url && webBounds) webView.webContents.loadURL(pageUrl()!).catch(() => {});
   },
 });
 
@@ -114,7 +117,7 @@ ipcMain.on("web:show", (_e, b: Bounds) => {
   if (!win.contentView.children.includes(v)) {
     win.contentView.addChildView(v);
     // 탭을 오갈 때마다 새로 고치지 않도록, 주소가 바뀐 경우에만 불러온다
-    if (webUrl && v.webContents.getURL() !== webUrl) v.webContents.loadURL(webUrl).catch(() => {});
+    if (webUrl && v.webContents.getURL() !== pageUrl()) v.webContents.loadURL(pageUrl()!).catch(() => {});
   }
   v.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
 });
@@ -123,7 +126,13 @@ ipcMain.on("web:hide", () => {
   if (win && webView && win.contentView.children.includes(webView)) win.contentView.removeChildView(webView);
 });
 ipcMain.on("web:reload", () => {
-  if (webView && webUrl) webView.webContents.loadURL(webUrl).catch(() => {});
+  if (webView && webUrl) webView.webContents.loadURL(pageUrl()!).catch(() => {});
+});
+ipcMain.on("web:path", (_e, path: string) => {
+  const next = path === "tesla/" ? path : "";
+  if (next === webPath) return;
+  webPath = next;
+  if (webView && webUrl) webView.webContents.loadURL(pageUrl()!).catch(() => {});
 });
 
 function createWindow() {

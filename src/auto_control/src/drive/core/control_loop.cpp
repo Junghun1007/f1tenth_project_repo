@@ -776,6 +776,8 @@ TelemetryFrame ControlLoop::telemetry(bool full, double now) const {
   if (!full) return f;
   f.vehicle = {speed_, target_, steer_.angle() * kRad2Deg, cte_, last_out_.duty, last_out_.brake_current};
   const Pose2 p = odom_pose();
+  f.pose = p;
+  f.yaw_rate = last_yaw_rate_.load(std::memory_order_relaxed);
   const auto display_lane = [&](std::vector<Vec2> points) {
     if (accepted_lane_pose_) {
       for (auto & point : points) point = to_local(to_world(point, *accepted_lane_pose_), p);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shQuote, remotePath } from "../src/core/shell";
 import { attachCommand, killCommand, presetArgs, rosCommand, sessionName, startCommand, stopCommand } from "../src/core/commands";
-import { autoDriveArgs } from "../src/core/autoDriveForm";
+import { autoDriveArgs, webViewPath } from "../src/core/autoDriveForm";
 import type { Preset, Profile } from "../src/core/types";
 
 const auto: Preset = {
@@ -105,5 +105,13 @@ describe("auto_drive default preset", () => {
     expect(rosCommand(p)).toBe(
       "ros2 launch vehicle_bringup auto_drive.launch.py mode:=drive tunnel_enabled:=true tunnel_valid_handover:=true tunnel_inside_rgb_fps:=15 boundary_return:=true traffic_light_enabled:=true",
     );
+  });
+});
+
+describe("web_view start option", () => {
+  it("is not a launch argument and picks the web page", () => {
+    expect(autoDriveArgs({ mode: "drive", web_view: "tesla" })).toEqual(["mode:=drive"]);
+    expect(webViewPath({ web_view: "tesla" })).toBe("tesla/");
+    expect(webViewPath({})).toBe("");
   });
 });

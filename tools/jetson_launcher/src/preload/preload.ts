@@ -36,6 +36,7 @@ const api: JlApi = {
     show: (b) => ipcRenderer.send("web:show", b),
     hide: () => ipcRenderer.send("web:hide"),
     reload: () => ipcRenderer.send("web:reload"),
+    setPath: (p) => ipcRenderer.send("web:path", p),
   },
 };
 

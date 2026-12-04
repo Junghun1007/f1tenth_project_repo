@@ -62,6 +62,42 @@ std::string telemetry_lite_json(const TelemetryFrame & f, std::size_t max_points
   return w.str();
 }
 
+std::string telemetry_tesla_json(const TelemetryFrame & f, std::size_t max_points) {
+  JsonWriter w;
+  w.begin_object();
+  status_fields(w, f);
+  w.key("tesla").value(true);
+  w.key("pose").begin_array().value(f.pose.x, 3).value(f.pose.y, 3).value(f.pose.yaw, 4).end_array();
+  w.key("speed").value(f.vehicle.speed, 3).key("yaw_rate").value(f.yaw_rate, 4).key("steer_deg").value(f.vehicle.steer_deg, 2);
+  points(w, "left", f.lane_left, max_points);
+  points(w, "right", f.lane_right, max_points);
+  points(w, "path", f.lane_path, max_points);
+  points(w, "plan", f.plan_path, max_points);
+  w.key("plan_mode").value(f.plan_mode);
+  // 장애물: 계획이 쓰는 콘 메모리 (차량 좌표 [x, y])
+  w.key("cones").begin_array();
+  for (const auto & m : f.memory) w.begin_array().value(m.x, 3).value(m.y, 3).end_array();
+  w.end_array();
+  // 차량 검출: [x, y, 길이, 폭] (방향은 화면이 차선 방향으로 정함)
+  bool light_seen = false;
+  w.key("vehicles").begin_array();
+  for (const auto & d : f.detections) {
+    if (d.cls == "traffic_light") { light_seen = true; continue; }
+    if (d.cls != "truck" && d.cls != "sedan") continue;
+    w.begin_array().value(d.x, 3).value(d.y, 3).value(d.length, 3).value(d.width, 3).end_array();
+  }
+  w.end_array();
+  w.key("lead").begin_object().key("active").value(f.lead.active).key("gap").value(f.lead.gap, 3).end_object();
+  const char * signal = f.traffic.signal == TrafficSignal::Red ? "red" : f.traffic.signal == TrafficSignal::Green ? "green" : "none";
+  w.key("traffic").begin_object().key("enabled").value(f.traffic_enabled).key("signal").value(signal)
+   .key("light_seen").value(light_seen || f.traffic.signal != TrafficSignal::Unknown);
+  // 앞범퍼 → 정지선 (m), 추적 중일 때만
+  if (f.traffic.line_tracked && std::isfinite(f.traffic.line_m)) w.key("line_m").value(f.traffic.line_m, 3);
+  w.key("stopping").value(f.traffic.committed).end_object();
+  w.end_object();
+  return w.str();
+}
+
 std::string telemetry_json(const TelemetryFrame & f, std::size_t max_points) {
   JsonWriter w;
   w.begin_object();

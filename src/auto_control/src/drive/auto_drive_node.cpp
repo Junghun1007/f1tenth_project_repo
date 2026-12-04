@@ -1183,6 +1183,23 @@ private:
       }
       web_->publish_telemetry(std::move(j), true);
     }
+    // 테슬라 프리뷰: 3D 장면에 필요한 것만 텔레메트리 타이머마다 (약 30 Hz) (차선·경로·장애물·차량·정지선·신호, 영상·통계 없음)
+    if (web_->wants_tesla(now) && now - last_tesla_t_ >= 0.03) {
+      last_tesla_t_ = now;
+      std::string j = acd::telemetry_tesla_json(loop_->telemetry(true, now));
+      if (!j.empty() && j.back() == '}') {
+        const bool can_reset_camera = !camera_reset_path_.empty() && loop_->camera_reset_allowed(now, camera_reset_vesc_required_);
+        std::lock_guard<std::mutex> l(status_m_);
+        j.pop_back();
+        j += ",\"handover\":\"" + json_escape(handover_mode_) + "\",\"joystick\":" + (now - last_joy_t_.load() < 1.0 ? "true" : "false");
+        j += ",\"tunnel\":{\"enabled\":" + std::string(tunnel_enabled_ ? "true" : "false") + ",\"source\":\"" + lane_source_ +
+             "\",\"state\":\"" + json_escape(tunnel_state_) + "\"}";
+        j += ",\"camera_reset_supported\":" + std::string(!camera_reset_path_.empty() ? "true" : "false") +
+             ",\"camera_reset_allowed\":" + (can_reset_camera ? "true" : "false") +
+             ",\"camera_reset_pending\":" + (camera_reset_at_.load() > 0.0 ? "true" : "false") + "}";
+      }
+      web_->publish_tesla(std::move(j));
+    }
     if (!web_->wants(now, false)) return;   // 일반 보기가 없으면 아무것도 만들지 않음
     const bool full = web_->preview_wanted(now);
     if (!full && now - last_status_t_ < 0.5) return;   // 프리뷰 꺼짐: 상태만 초당 2회
@@ -1527,7 +1544,7 @@ private:
   acd::TunnelTcnTelemetry tcn_telemetry_;   // web_group_에서만 갱신·조회
   double tcn_source_fps_{0}, tcn_source_t_{-1e9};   // web_group_에서만 (TCN 구독·텔레메트리 모두 web_group_)
   double target_rgb_fps_{60}, target_imu_hz_{200}, target_depth_fps_{30};
-  double last_usage_t_{0}, last_status_t_{0}, last_lite_t_{0}, drive_t0_{0};
+  double last_usage_t_{0}, last_status_t_{0}, last_lite_t_{0}, last_tesla_t_{0}, drive_t0_{0};
   const double t_start_{acd::now_sec()};
   // 점검·상태 (status_m_)
   std::mutex status_m_;

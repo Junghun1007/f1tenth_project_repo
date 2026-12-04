@@ -34,6 +34,8 @@ struct TelemetryFrame {
   InspectionInfo inspection;
   std::string stabilization;   // IMU 영상 안정화 적용률 (비어 있으면 보내지 않음: auto_control은 camera_driver가 안정화)
   VehicleInfo vehicle;
+  Pose2 pose;            // odom 좌표 앞차축 (차선·경로 점의 기준)
+  double yaw_rate{0};    // 영점 뺀 요레이트 (rad/s)
   std::vector<Vec2> lane_left, lane_right, lane_path, plan_path;
   double lane_age_s{-1};   // 마지막으로 받아들인 차선 뒤 경과 시간 (s). <0 = 차선 없음
   std::string plan_mode{"center"};
@@ -55,6 +57,9 @@ struct TelemetryFrame {
 std::string telemetry_json(const TelemetryFrame & f, std::size_t max_points = 40);
 // 라이트 보기: 상태·출발 점검 + 중앙 경로·회피 경로만 (차선 검출점·콘·속도·통계·사용률 없음). f는 full로 만든 프레임
 std::string telemetry_lite_json(const TelemetryFrame & f, std::size_t max_points = 20);
+// 테슬라 프리뷰: 상태·출발 점검 + 위치(odom)·속도·조향, 차선 양쪽·중앙, 계획 경로, 장애물(콘 메모리)·차량 위치,
+// 선행차 추종, 정지선 거리·신호 (신호등 위치는 화면이 정지선·차선으로 계산). f는 full로 만든 프레임
+std::string telemetry_tesla_json(const TelemetryFrame & f, std::size_t max_points = 24);
 
 // TCN 결과 한 건의 연산 시간 (tunnel_tcn_test 보고: inference_wall_ms, processing_ms, source_fps, source_age_at_receive_ms)
 struct TcnTiming {

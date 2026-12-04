@@ -44,5 +44,7 @@ export interface JlApi {
     show(b: Bounds): void;
     hide(): void;
     reload(): void;
+    /** 웹 서버 루트 기준으로 열 경로 ("" 기존 웹 GUI, "tesla/" 테슬라 프리뷰) */
+    setPath(path: string): void;
   };
 }

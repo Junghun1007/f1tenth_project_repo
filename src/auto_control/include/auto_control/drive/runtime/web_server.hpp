@@ -42,17 +42,21 @@ public:
 
   // lite=true: 라이트 보기 클라이언트(/api/events?lite=1)에만 가는 작은 텔레메트리
   void publish_telemetry(std::string json, bool lite = false);
+  // 테슬라 프리뷰 클라이언트(/api/events?tesla=1)에만 가는 3D 장면용 텔레메트리
+  void publish_tesla(std::string json);
   void publish_jpeg(const std::string & stream, std::vector<std::uint8_t> jpeg);   // "bev" | "camera"
 
   int client_count(double now) const;
   bool wants(double now, bool lite) const;                            // 살아 있는 일반(false)·라이트(true) 클라이언트가 있는지
+  bool wants_tesla(double now) const;                                 // 살아 있는 테슬라 프리뷰 클라이언트가 있는지
   bool preview_wanted(double now) const;                              // 살아 있는 일반 클라이언트 중 하나라도 프리뷰 켬
   bool stream_wanted(const std::string & stream, double now) const;   // 프리뷰+해당 보기 켬, MJPEG 연결 열림
   void set_client_timeout(double s) { std::lock_guard<std::mutex> l(mutex_); timeout_ = s; }
 
 private:
   // lite: 출발 점검·중앙 경로·회피 경로만 받는 라이트 보기 (프리뷰·영상·통계를 만들지도 보내지도 않음)
-  struct Client { double last{0}; bool preview{true}, bev{false}, camera{false}, lite{false}; };
+  // tesla: 테슬라 프리뷰 (차선·장애물·차량·정지선·신호만, 영상·통계 없음)
+  struct Client { double last{0}; bool preview{true}, bev{false}, camera{false}, lite{false}, tesla{false}; };
   struct Stream { std::vector<std::uint8_t> jpeg; std::uint64_t seq{0}; int viewers{0}; };
   void routes();
   std::string root_, bind_;
@@ -70,6 +74,8 @@ private:
   std::uint64_t telemetry_seq_{0};
   std::string lite_telemetry_;
   std::uint64_t lite_seq_{0};
+  std::string tesla_telemetry_;
+  std::uint64_t tesla_seq_{0};
   std::map<std::string, Stream> streams_;
 };
 

@@ -71,6 +71,37 @@ TEST(lite_json_has_only_status_and_paths) {   // 라이트 보기: 출발 점검
   CHECK(s.size() < telemetry_json(f).size());
 }
 
+TEST(tesla_json_has_scene_objects_and_no_heavy_fields) {   // 테슬라 프리뷰: 3D 장면에 필요한 것만
+  auto f = sample();
+  f.lane_path = {{0.3, 0}, {2.5, 0.05}};
+  f.pose = {1.0, 2.0, 0.5};
+  f.yaw_rate = 0.12;
+  f.vehicle.speed = 1.4;
+  f.detections.push_back({"sedan", 0.8f, 1.8, -0.05, 0.5, 0.3, 0.0});
+  f.detections.push_back({"traffic_light", 0.7f, 3.0, -0.6, 0.1, 0.1, 0.0});
+  f.traffic_enabled = true;
+  f.traffic.signal = TrafficSignal::Red;
+  f.traffic.line_tracked = true;
+  f.traffic.line_m = 1.75;
+  f.lead.active = true; f.lead.gap = 1.1;
+  const auto s = telemetry_tesla_json(f);
+  const auto j = nlohmann::json::parse(s);
+  CHECK(j["tesla"] == true && j.contains("readiness") && j.contains("inspection"));
+  CHECK(j["pose"].size() == 3 && std::abs(j["pose"][2].get<double>() - 0.5) < 1e-9);
+  CHECK(j["left"].size() <= 24 && j["right"].size() == 2 && j["path"].size() == 2 && j["plan"].size() == 2);
+  CHECK(j["cones"].size() == 1 && j["cones"][0].size() == 2);
+  CHECK(j["vehicles"].size() == 1 && j["vehicles"][0].size() == 4);   // 차량만 (콘·신호등 제외)
+  CHECK(j["lead"]["active"] == true);
+  CHECK(j["traffic"]["signal"] == "red" && j["traffic"]["light_seen"] == true);
+  CHECK(std::abs(j["traffic"]["line_m"].get<double>() - 1.75) < 1e-9);
+  for (const char * heavy : {"detections", "memory", "stages", "usage", "lon", "lane"}) CHECK(!j.contains(heavy));
+  f.traffic.line_tracked = false;
+  f.traffic.signal = TrafficSignal::Unknown;
+  f.detections.pop_back();
+  const auto none = nlohmann::json::parse(telemetry_tesla_json(f));
+  CHECK(none["traffic"]["signal"] == "none" && none["traffic"]["light_seen"] == false && !none["traffic"].contains("line_m"));
+}
+
 TEST(tunnel_tcn_preserves_events_across_status_updates_and_expires_old_scores) {
   TunnelTcnTelemetry tcn;
   CHECK(nlohmann::json::parse(tcn.json(1.0))["status"] == "WAITING");
