@@ -47,6 +47,9 @@ public:
   void publish_jpeg(const std::string & stream, std::vector<std::uint8_t> jpeg);   // "bev" | "camera"
   // 이벤트 사진 (테슬라 프리뷰): GET /api/snapshot/<name>.jpg (name = rgb | ir). 빈 jpeg면 지운다
   void set_snapshot(const std::string & name, std::vector<std::uint8_t> jpeg);
+  // 이벤트 사진을 테슬라 SSE로 바로 보낸다 (event: shot, data: {"id","label","rgb","ir"} — 사진은 base64 JPEG, 없으면 "").
+  // 텔레메트리와 따로 보관해 다음 프레임에 덮이지 않고, 새로 붙은 연결에는 지난 사진을 보내지 않는다
+  void publish_shot(long long id, const std::string & label, const std::vector<std::uint8_t> & rgb, const std::vector<std::uint8_t> & ir);
 
   int client_count(double now) const;
   bool wants(double now, bool lite) const;                            // 살아 있는 일반(false)·라이트(true) 클라이언트가 있는지
@@ -78,6 +81,8 @@ private:
   std::uint64_t lite_seq_{0};
   std::string tesla_telemetry_;
   std::uint64_t tesla_seq_{0};
+  std::string shot_;
+  std::uint64_t shot_seq_{0};
   std::map<std::string, Stream> streams_;
   std::map<std::string, std::vector<std::uint8_t>> snapshots_;
 };

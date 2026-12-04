@@ -501,6 +501,7 @@ function connect() {
     if (!connected) setLink(true);
     onFrame(JSON.parse(event.data));
   };
+  events.addEventListener('shot', event => onShot(JSON.parse(event.data)));
   events.onerror = () => setLink(false);
   events.onopen = () => post('/api/view', VIEW);   // 노드가 다시 시작돼도 보기 설정을 다시 알림
   setInterval(() => post('/api/heartbeat', {client:clientId}), 200);
@@ -572,42 +573,50 @@ function renderSettings(f) {
   ].map(([key, value]) => `<span>${key} <b>${value}</b></span>`).join('');
 }
 
-// 이벤트 사진: 새 이벤트면 사진을 받아 바로 덮어쓰고, 2초 뒤 흐려지며 사라진다.
+// 이벤트 사진: 새 이벤트면 바로 덮어쓰고, 2초 뒤 흐려지며 사라진다.
+// 보통은 노드가 SSE "shot" 메시지로 사진(base64 JPEG)을 이벤트와 함께 먼저 보내 요청 왕복 없이 바로 그린다.
+// 그 메시지를 못 받았으면(데모 포함) 텔레메트리의 이벤트 표시를 보고 /api/snapshot 에서 받아, 온 사진부터 띄운다.
 // 페이지를 연 시점에 이미 지난 이벤트(2초 넘음)는 보여 주지 않는다
-let eventId = null, eventTimers = [];
+let eventId = null, shownId = null, eventTimers = [];
 function snapshotUrl(name, id) {
   return DEMO_URL ? `../demo/camera.jpg?id=${id}` : `/api/snapshot/${name}.jpg?id=${id}`;
+}
+// id 이벤트의 사진 한 장(name = rgb | ir)을 띄운다. 새 이벤트면 이전 사진을 지우고 2초 타이머를 다시 건다
+function showPhoto(id, label, name, src) {
+  const shot = $('eventShot');
+  if (shownId!==id) {
+    shownId = id;
+    for (const timer of eventTimers) clearTimeout(timer);
+    shot.classList.remove('fading');
+    $('eventLabel').textContent = label;
+    $('eventRgb').hidden = $('eventIr').hidden = true;
+    eventTimers = [
+      setTimeout(() => shot.classList.add('fading'), EVENT_SHOW_MS),
+      setTimeout(() => { shot.hidden = true; shot.classList.remove('fading'); }, EVENT_SHOW_MS+EVENT_FADE_MS),
+    ];
+  }
+  const img = $(name==='rgb' ? 'eventRgb' : 'eventIr');
+  img.src = src;
+  img.hidden = false;
+  shot.hidden = false;
+}
+function onShot(shot) {
+  if (eventId!==null && shot.id<=eventId) return;
+  eventId = shot.id;   // 뒤따르는 텔레메트리의 같은 이벤트는 무시
+  for (const name of ['rgb', 'ir']) if (shot[name]) showPhoto(shot.id, shot.label, name, 'data:image/jpeg;base64,'+shot[name]);
 }
 function onEvent(event) {
   if (event.id===eventId) return;
   const first = eventId===null;
   eventId = event.id;
   if (first && event.age_s>EVENT_SHOW_MS/1000) return;
-  if (!event.rgb && !event.ir) return;   // 사진이 하나도 없으면 띄우지 않는다
   const id = event.id;
-  const load = (img, name, wanted) => new Promise(resolve => {
-    if (!wanted) { resolve(false); return; }
+  for (const name of ['rgb', 'ir']) {
+    if (!event[name]) continue;   // 없는 사진은 받지 않는다
     const next = new Image();
-    next.onload = () => resolve(next.src);
-    next.onerror = () => resolve(false);
+    next.onload = () => { if (eventId===id) showPhoto(id, event.label, name, next.src); };
     next.src = snapshotUrl(name, id);
-  });
-  Promise.all([load($('eventRgb'), 'rgb', event.rgb), load($('eventIr'), 'ir', event.ir)]).then(([rgb, ir]) => {
-    if (eventId!==id || (!rgb && !ir)) return;   // 그 사이 더 새 이벤트가 왔거나, 사진을 받지 못했다
-    for (const timer of eventTimers) clearTimeout(timer);
-    const shot = $('eventShot');
-    shot.classList.remove('fading');
-    $('eventLabel').textContent = event.label;
-    for (const [img, src] of [[$('eventRgb'), rgb], [$('eventIr'), ir]]) {
-      img.hidden = !src;
-      if (src) img.src = src;
-    }
-    shot.hidden = false;
-    eventTimers = [
-      setTimeout(() => shot.classList.add('fading'), EVENT_SHOW_MS),
-      setTimeout(() => { shot.hidden = true; shot.classList.remove('fading'); }, EVENT_SHOW_MS+EVENT_FADE_MS),
-    ];
-  });
+  }
 }
 
 function showReason(text) {

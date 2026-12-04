@@ -1194,11 +1194,12 @@ private:
     }
     event_rgb_ = !rgb_jpeg.empty();
     event_ir_ = !ir_jpeg.empty();
-    web_->set_snapshot("rgb", std::move(rgb_jpeg));
+    ++event_id_;
+    if (event_rgb_ || event_ir_) web_->publish_shot(event_id_, label, rgb_jpeg, ir_jpeg);   // SSE로 바로 (요청 왕복 없음)
+    web_->set_snapshot("rgb", std::move(rgb_jpeg));   // 놓친 클라이언트용
     web_->set_snapshot("ir", std::move(ir_jpeg));
     event_label_ = label;
     event_t_ = now;
-    ++event_id_;
     RCLCPP_INFO(get_logger(), "drive event: %s (rgb %s, ir %s)", label.c_str(), event_rgb_ ? "yes" : "no", event_ir_ ? "yes" : "no");
   }
 

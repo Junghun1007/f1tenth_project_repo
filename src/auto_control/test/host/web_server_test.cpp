@@ -238,3 +238,24 @@ TEST(tesla_client_gets_only_tesla_events) {
   CHECK(got.find("data: {\"state\":\"scene\"}") != std::string::npos);
   CHECK(got.find("full-heavy") == std::string::npos && got.find("lite") == std::string::npos);
 }
+
+TEST(event_shot_goes_to_tesla_clients_as_its_own_message) {
+  Fixture f;
+  f.server->publish_shot(1, "OLD", {1, 2, 3}, {});   // 연결 전 사진은 새 연결에 보내지 않는다
+  std::string got;
+  std::thread reader([&] {
+    auto r = f.client();
+    r.Get("/api/events?tesla=1", [&](const char * data, size_t n) {
+      got.append(data, n);
+      return got.find("\"id\":2") == std::string::npos;
+    });
+  });
+  for (int k = 0; k < 40 && got.find("\"id\":2") == std::string::npos; ++k) {
+    f.server->publish_tesla(R"({"state":"scene"})");
+    if (k == 5) f.server->publish_shot(2, "LEAD VEHICLE", {'M', 'a', 'n'}, {'M', 'a'});
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  reader.join();
+  CHECK(got.find("event: shot\ndata: {\"id\":2,\"label\":\"LEAD VEHICLE\",\"rgb\":\"TWFu\",\"ir\":\"TWE=\"}") != std::string::npos);
+  CHECK(got.find("OLD") == std::string::npos);
+}

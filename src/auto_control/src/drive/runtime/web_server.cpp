@@ -76,6 +76,37 @@ void WebServer::set_snapshot(const std::string & name, std::vector<std::uint8_t>
   else snapshots_[name] = std::move(jpeg);
 }
 
+namespace {
+std::string base64(const std::vector<std::uint8_t> & in) {
+  static const char * k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((in.size() + 2) / 3 * 4);
+  for (std::size_t i = 0; i < in.size(); i += 3) {
+    const std::uint32_t n = std::uint32_t(in[i]) << 16 | (i + 1 < in.size() ? std::uint32_t(in[i + 1]) << 8 : 0) |
+                            (i + 2 < in.size() ? std::uint32_t(in[i + 2]) : 0);
+    out += k[n >> 18 & 63];
+    out += k[n >> 12 & 63];
+    out += i + 1 < in.size() ? k[n >> 6 & 63] : '=';
+    out += i + 2 < in.size() ? k[n & 63] : '=';
+  }
+  return out;
+}
+}  // namespace
+
+void WebServer::publish_shot(long long id, const std::string & label, const std::vector<std::uint8_t> & rgb,
+                             const std::vector<std::uint8_t> & ir) {
+  std::string safe;
+  for (const char c : label) if (c != '"' && c != '\\' && static_cast<unsigned char>(c) >= 0x20) safe += c;
+  std::string j = "{\"id\":" + std::to_string(id) + ",\"label\":\"" + safe + "\",\"rgb\":\"" + base64(rgb) +
+                  "\",\"ir\":\"" + base64(ir) + "\"}";
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    shot_ = std::move(j);
+    ++shot_seq_;
+  }
+  cv_.notify_all();
+}
+
 int WebServer::client_count(double now) const {
   std::lock_guard<std::mutex> l(mutex_);
   int n = 0;
@@ -189,19 +220,25 @@ void WebServer::routes() {
   s.Get("/api/events", [this](const httplib::Request & req, httplib::Response & res) {
     res.set_header("Cache-Control", "no-cache");
     auto seen = std::make_shared<std::uint64_t>(0);
+    std::shared_ptr<std::uint64_t> shot_seen;
+    { std::lock_guard<std::mutex> l(mutex_); shot_seen = std::make_shared<std::uint64_t>(shot_seq_); }   // 지난 사진은 보내지 않음
     // ?lite=1: 라이트 보기 전용 텔레메트리만 보낸다 (일반 텔레메트리는 이 연결로 나가지 않음)
     // ?tesla=1: 테슬라 프리뷰 전용 텔레메트리만 보낸다
     const bool lite = req.has_param("lite") && req.get_param_value("lite") == "1";
     const bool tesla = req.has_param("tesla") && req.get_param_value("tesla") == "1";
-    res.set_chunked_content_provider("text/event-stream", [this, seen, lite, tesla](size_t, httplib::DataSink & sink) {
+    res.set_chunked_content_provider("text/event-stream", [this, seen, shot_seen, lite, tesla](size_t, httplib::DataSink & sink) {
       std::string msg;
       {
         std::unique_lock<std::mutex> l(mutex_);
         const auto & seq = tesla ? tesla_seq_ : lite ? lite_seq_ : telemetry_seq_;
         const auto & body = tesla ? tesla_telemetry_ : lite ? lite_telemetry_ : telemetry_;
-        cv_.wait_for(l, std::chrono::seconds(1), [&] { return !running_ || seq != *seen; });
+        const auto shot_new = [&] { return tesla && shot_seq_ != *shot_seen; };
+        cv_.wait_for(l, std::chrono::seconds(1), [&] { return !running_ || seq != *seen || shot_new(); });
         if (!running_) return false;
-        if (seq != *seen && !body.empty()) { *seen = seq; msg = "data: " + body + "\n\n"; }
+        if (shot_new()) {   // 이벤트 사진이 먼저 (텔레메트리는 다음 차례에)
+          *shot_seen = shot_seq_;
+          msg = "event: shot\ndata: " + shot_ + "\n\n";
+        } else if (seq != *seen && !body.empty()) { *seen = seq; msg = "data: " + body + "\n\n"; }
         else msg = ": keepalive\n\n";
       }
       return sink.write(msg.data(), msg.size());
