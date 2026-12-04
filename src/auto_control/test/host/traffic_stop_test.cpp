@@ -13,6 +13,21 @@ TEST(hsv_color_rule_picks_red_and_green) {
   CHECK(classify_traffic_color(dark, 80, 60) == TrafficSignal::Unknown);
 }
 
+TEST(traffic_box_without_a_lit_lamp_is_dropped) {   // 켜진 빨강·초록 등이 박스의 1.5 %보다 적으면 UNKNOWN
+  cv::Mat box(40, 20, CV_8UC3, cv::Scalar(60, 70, 60));                       // 어두운 몸체 (초록 기운, 어두움)
+  CHECK(classify_traffic_color(box, 80, 150, 0.015) == TrafficSignal::Unknown);
+  box(cv::Rect(5, 28, 10, 2)).setTo(cv::Scalar(120, 255, 60));                // 초록 등 일부 20/800 = 2.5 %
+  CHECK(classify_traffic_color(box, 80, 150, 0.015) == TrafficSignal::Green);
+  cv::Mat faint(40, 20, CV_8UC3, cv::Scalar(60, 70, 60));
+  faint(cv::Rect(5, 28, 5, 2)).setTo(cv::Scalar(120, 255, 60));               // 10/800 = 1.25 %
+  CHECK(classify_traffic_color(faint, 80, 150, 0.015) == TrafficSignal::Unknown);
+  cv::Mat dim(40, 20, CV_8UC3, cv::Scalar(40, 120, 40));                      // 배경 초록판처럼 밝기 낮음 (V≈120)
+  CHECK(classify_traffic_color(dim, 80, 150, 0.015) == TrafficSignal::Unknown);
+  cv::Mat red(40, 20, CV_8UC3, cv::Scalar(60, 70, 60));
+  red(cv::Rect(4, 4, 12, 12)).setTo(cv::Scalar(40, 30, 240));                 // 빨간 등 18 %
+  CHECK(classify_traffic_color(red, 80, 150, 0.015) == TrafficSignal::Red);
+}
+
 // 1 m/s로 정지선(앞차축 1.5 m)에 접근하며 매 프레임 같은 정지선을 관측
 static TrafficState approach(TrafficStopper & ts, TrafficSignal sig, int frames, double & t, double & d, double v = 1.0) {
   TrafficState s;

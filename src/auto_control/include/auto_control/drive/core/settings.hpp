@@ -49,7 +49,8 @@ struct Settings {
   bool avoid_vehicles{true};       // 트럭·세단도 회피 장애물로 (차량 추종이 켜져 있으면 회피 대신 추종)
   LeadParams lead;                 // 차량 추종 (acc.*)
   TrafficParams traffic;           // 신호등 정지 (traffic.*)
-  int traffic_min_saturation{80}, traffic_min_value{60};   // 신호 색 HSV 기준
+  int traffic_min_saturation{80}, traffic_min_value{150};   // 신호 색 HSV 기준 (켜진 등 화소)
+  double traffic_min_lit_ratio{0.015};   // 켜진 등 화소가 박스의 이 비율보다 적으면 검출을 버림
   CornerPlanParams corner_plan;    // 코너 경로 계획 (실험, corner_plan.*). 켜면 RGB 차선 경로를 새 계획으로 바꾼다
   double lane_timeout_sec{20.0};   // 차선 결과가 이만큼 안 오면 정지 (0 = 제한 없음). 그동안은 직전 경로를 현재 자세로 옮겨 추종
 };

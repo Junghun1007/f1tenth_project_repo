@@ -241,17 +241,14 @@ void DetectWorker::loop_() {
       }
     }
     ++fps_n;
-    // 콘·차량은 하단 ROI 안(박스 아래 끝 기준)만, 신호등은 점수가 가장 높은 것 하나의 색을 본다
+    // 콘·차량은 하단 ROI 안(박스 아래 끝 기준)만, 신호등은 켜진 등이 보이는 것 하나의 색을 본다
     std::vector<Detection> obstacles;
     std::vector<std::size_t> mask_indices;
-    const Detection * light = nullptr;
+    std::vector<const Detection *> lights;
+    const Detection * kept_light = nullptr;   // 켜진 등이 보여 색을 쓴 신호등 박스
     for (const auto & det : res.detections) {
-      if (det.class_id == 3) {   // 내 신호등: 크고(가깝고) 화면 가로 가운데에 가까운 것
-        auto weight = [w](const Detection & d) {
-          const double center = std::abs(d.box.x + d.box.width / 2.0 - w / 2.0) / (w / 2.0);
-          return double(d.box.area()) * std::max(0.1, 1.0 - center);
-        };
-        if (!light || weight(det) > weight(*light)) light = &det;
+      if (det.class_id == 3) {
+        lights.push_back(&det);
         continue;
       }
       if (det.box.y + det.box.height > roi.y) {
@@ -262,8 +259,15 @@ void DetectWorker::loop_() {
     if (s.traffic.enabled) {
       TrafficSignal sig = TrafficSignal::Unknown;
       float score = 0.f;
-      if (light && data) {   // 이긴 박스만 BGR로 (traffic_light_node와 같음)
-        score = light->score;
+      // 내 신호등: 크고(가깝고) 화면 가로 가운데에 가까운 순. 켜진 빨강·초록 등이 없는 박스는 버리고 다음 박스를 본다 (최대 3개)
+      auto weight = [w](const Detection * d) {
+        const double center = std::abs(d->box.x + d->box.width / 2.0 - w / 2.0) / (w / 2.0);
+        return double(d->box.area()) * std::max(0.1, 1.0 - center);
+      };
+      std::sort(lights.begin(), lights.end(), [&](const Detection * a, const Detection * b) { return weight(a) > weight(b); });
+      if (lights.size() > 3) lights.resize(3);
+      for (const Detection * light : lights) {
+        if (!data) break;
         const int l = std::clamp(int(std::floor(light->box.x)), 0, w) & ~1, t = std::clamp(int(std::floor(light->box.y)), 0, h) & ~1;
         const int r = std::min(w, (std::clamp(int(std::ceil(light->box.x + light->box.width)), 0, w) + 1) & ~1);
         const int b = std::min(h, (std::clamp(int(std::ceil(light->box.y + light->box.height)), 0, h) + 1) & ~1);
@@ -272,7 +276,12 @@ void DetectWorker::loop_() {
           const cv::Mat uv((b - t) / 2, (r - l) / 2, CV_8UC2, const_cast<std::uint8_t *>(data) + h * stride + (t / 2) * stride + l, stride);
           cv::Mat bgr;
           cv::cvtColorTwoPlane(yp, uv, bgr, cv::COLOR_YUV2BGR_NV12);
-          sig = classify_traffic_color(bgr, s.traffic_min_saturation, s.traffic_min_value);
+          sig = classify_traffic_color(bgr, s.traffic_min_saturation, s.traffic_min_value, s.traffic_min_lit_ratio);
+        }
+        if (sig != TrafficSignal::Unknown) {
+          score = light->score;
+          kept_light = light;
+          break;
         }
       }
       std::lock_guard<std::mutex> l(mutex_);
@@ -373,7 +382,9 @@ void DetectWorker::loop_() {
       if (generation != detector_generation_) continue;
       auto view = std::make_unique<CameraView>();   // 프레임 포인터와 박스만 넘기고 바로 다음 검출로
       view->frame = frame;
-      view->detections = res.detections;
+      // 신호등을 볼 때는 버린 신호등 박스(켜진 등 없음)를 그리지 않는다
+      for (const auto & det : res.detections)
+        if (det.class_id != 3 || !s.traffic.enabled || &det == kept_light) view->detections.push_back(det);
       view->samples = std::move(samples);
       view->roi_y = roi.y;
       {

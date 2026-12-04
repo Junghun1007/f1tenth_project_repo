@@ -282,7 +282,8 @@ void register_params(ParamRegistry & r) {
   t("신호등·정지선", "traffic.line_timeout_sec", "정지선을 못 봐도 추적 유지", "s", 0.05, 3, 0.50);
   t("신호등·정지선", "traffic.line_confirm_frames", "정지선 확인 횟수", "", 1, 10, 3);
   t("신호등·정지선", "traffic.color_min_saturation", "신호 색 판별 최소 채도 (HSV S)", "", 0, 255, 80);
-  t("신호등·정지선", "traffic.color_min_value", "신호 색 판별 최소 밝기 (HSV V)", "", 0, 255, 60);
+  t("신호등·정지선", "traffic.color_min_value", "신호 색 판별 최소 밝기 (HSV V)", "", 0, 255, 150);
+  t("신호등·정지선", "traffic.color_min_ratio", "켜진 등 최소 비율 (박스 대비, 이보다 적으면 검출 버림)", "", 0, 0.5, 0.015);
   d("안전", "web.link_loss_stop_sec", "연결 끊김 정지 시간", "s", 0.2, 5, 1.0);
   d("안전", "drive.lane_timeout_sec", "차선 끊김 허용 시간 (0=제한 없음, 그동안 직전 경로로 주행)", "s", 0, 60, 20.0);
   r.add_order_constraint("drive.minimum_speed_mps", "drive.maximum_speed_mps");
@@ -444,6 +445,7 @@ Settings settings_from(const ParamRegistry & r) {
   s.traffic.max_decel = g("traffic.max_decel_mps2");
   s.traffic_min_saturation = int(std::lround(g("traffic.color_min_saturation")));
   s.traffic_min_value = int(std::lround(g("traffic.color_min_value")));
+  s.traffic_min_lit_ratio = g("traffic.color_min_ratio");
   s.lead.enabled = g("acc.enabled") >= 0.5;
   s.lead.stop_gap = g("acc.stop_gap_m");
   s.lead.resume_gap = g("acc.resume_gap_m");

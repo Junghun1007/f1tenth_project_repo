@@ -7,21 +7,23 @@
 
 namespace auto_control::drive {
 
-TrafficSignal classify_traffic_color(const cv::Mat & bgr, int min_s, int min_v) {
+TrafficSignal classify_traffic_color(const cv::Mat & bgr, int min_s, int min_v, double min_ratio) {
   if (bgr.empty() || bgr.type() != CV_8UC3) return TrafficSignal::Unknown;
   cv::Mat hsv;
   cv::cvtColor(bgr, hsv, cv::COLOR_BGR2HSV);
-  std::uint64_t red = 0, green = 0;
+  std::uint64_t red = 0, green = 0, red_n = 0, green_n = 0;
   for (int r = 0; r < hsv.rows; ++r) {
     const auto * px = hsv.ptr<cv::Vec3b>(r);
     for (int c = 0; c < hsv.cols; ++c) {
       const auto p = px[c];
       if (p[1] < min_s || p[2] < min_v) continue;
       const std::uint64_t energy = unsigned(p[1]) * p[2];
-      if (p[0] <= 20 || p[0] >= 165) red += energy;
-      else if (p[0] >= 35 && p[0] <= 95) green += energy;
+      if (p[0] <= 20 || p[0] >= 165) { red += energy; ++red_n; }
+      else if (p[0] >= 35 && p[0] <= 95) { green += energy; ++green_n; }
     }
   }
+  const double pixels = double(hsv.total());
+  if (double(red > green ? red_n : green_n) < min_ratio * pixels) return TrafficSignal::Unknown;   // 켜진 등이 없음
   return red > green ? TrafficSignal::Red : green > red ? TrafficSignal::Green : TrafficSignal::Unknown;
 }
 

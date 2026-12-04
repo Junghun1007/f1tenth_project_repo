@@ -20,8 +20,11 @@ namespace auto_control::drive {
 
 enum class TrafficSignal : std::uint8_t { Unknown = 0, Red = 1, Green = 2 };
 
-// BGR 박스 영상 → 신호 색 (traffic_detection_test traffic_light_node::color 와 같은 규칙)
-TrafficSignal classify_traffic_color(const cv::Mat & bgr, int min_saturation, int min_value);
+// BGR 박스 영상 → 신호 색 (traffic_detection_test traffic_light_node::color 와 같은 규칙).
+// 켜진 등 화소 = 채도·밝기가 기준 이상이고 빨강(H ≤20 또는 ≥165)·초록(H 35~95)인 화소.
+// 그런 화소가 박스의 min_ratio보다 적으면 UNKNOWN: 등이 안 보이는 검출은 버린다
+// (실측: 빨간불 박스 약 30 %, 초록불 박스 약 3 %, 꺼진 몸체·배경 0~1 %)
+TrafficSignal classify_traffic_color(const cv::Mat & bgr, int min_saturation, int min_value, double min_ratio = 0.0);
 
 struct TrafficParams {
   bool enabled{true};

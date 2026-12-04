@@ -9,6 +9,7 @@ import {createRecordedDrive} from './recorded-drive.js';
 import {createObstacleLayer} from './obstacles.js';
 import {createTunnel} from './tunnel.js';
 import {createTrafficLayer} from './traffic.js';
+import {createConeAfterimage} from './cone-afterimage.js';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -275,6 +276,7 @@ let drive = null, driveBase = 0, rebuild = false, lastError = null;
 let clockOffset = null, shownTime = -Infinity;
 const vehicleIds = {next:1, last:[]};
 let signalAnchor = null, signalId = 0;
+const coneAfterimage = createConeAfterimage();   // 콘이 몇 프레임 안 보여도 깜빡이지 않게
 
 function toWorld(pose) {
   const cos = Math.cos(pose.yaw), sin = Math.sin(pose.yaw);
@@ -395,7 +397,7 @@ function rowOf(f) {
   // 중앙선 추종이면 계획 경로를 따로 보내지 않는다: 중앙선이 곧 계획
   const plan = f.plan?.length>=2 ? f.plan : center;
   return [f.t, x, y, yaw, f.speed ?? 0, f.yaw_rate ?? 0, f.state ?? '', f.plan_mode ?? '',
-    f.left ?? [], f.right ?? [], center, plan, (f.cones ?? []).map(world),
+    f.left ?? [], f.right ?? [], center, plan, coneAfterimage.update((f.cones ?? []).map(world), f.t),
     vehiclesOf(f, pose, world), signalsOf(f, pose, world), f.tunnel?.source==='IR'];
 }
 
@@ -423,6 +425,7 @@ function resetScene() {
   clockOffset = null;
   signalAnchor = null;
   vehicleIds.last = [];
+  coneAfterimage.reset();
 }
 
 function rebuildDrive() {
