@@ -56,27 +56,6 @@ ros2 launch vehicle_bringup manual_drive.launch.py
 따라서 [1] 조이스틱 노드나 [2] VESC 노드를 따로 실행하지 않는다.
 
 
-[4. 테스트 주행 실행]
-
-ros2 launch vehicle_test_drive vehicle_test_drive.launch.py
-
-CH341T가 /dev/ttyUSB1에 연결된 경우:
-
-ros2 launch vehicle_test_drive vehicle_test_drive.launch.py vesc_port:=/dev/ttyUSB1
-
-테스트 주행 launch는 VESC 연결과 펌웨어 응답을 확인한 뒤 다음 순서로
-자동 실행한다.
-
-1. 조향 위치 0.5 -> 0.1 -> 0.9 스윕
-2. ERPM 0 -> 5000
-3. ERPM 0 정지
-4. ERPM 0 -> -5000
-5. ERPM 0 및 조향 위치 0.5로 복귀 후 종료
-
-테스트 주행 launch가 vesc_bridge_node를 직접 실행하므로 [2] VESC 노드,
-[3] 수동 주행 launch와 동시에 실행하지 않는다.
-
-
 [5. OV9782 THE_720_P 143 FPS 왜곡 보정 카메라 실행]
 
 camera_driver는 OAK 장치 내부 왜곡 보정을 사용하고
@@ -131,8 +110,7 @@ cd ~/Desktop/f1tenth_test0724/f1tenth_project_repo
 source /opt/ros/humble/setup.bash
 colcon build --cmake-clean-cache --packages-select \
   joy_initializer vehicle_bringup manual_control auto_control \
-  vesc_bridge vehicle_test_drive camera_driver \
-  camera_height_estimator bev_processor \
+  vesc_bridge camera_driver bev_processor \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 
@@ -189,12 +167,11 @@ ros2 launch vehicle_bringup auto_drive.launch.py corner_plan:=true
 ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true corner_plan:=true speed_mps:=1.5 corner_outer_margin:=0.06 min_speed_mps:=0.9
 웹 파라미터 창 [주행] → "코너 경로 계획 (실험)"에서 켜고 끄기·V₀·여유를 바로 바꿀 수 있다.
 
-터널 전환 기본값 (tunnel_enabled:=true일 때, 실측 2026-11-29 tunnel_switch_probe 기준):
+터널 전환 기본값 (tunnel_enabled:=true일 때, 실측 2026-11-29 기준):
   tunnel_valid_handover:=true     TCN 전환 후 새 차선이 유효할 때까지 기존 차선 유지 (false = 즉시 전환)
   tunnel_inside_rgb_fps:=15       터널 안 RGB 차선 처리 FPS (0~30, IR 30 FPS 유지 확인)
   tunnel_prearm:=off              입구 사전 준비 (entry/both, 실험)
 전환 로그만 보기: ros2 topic echo /rosout --field msg | grep -E "Tunnel transition|Tunnel handover|INSIDE RGB BEV"
-전환 측정 도구(일회용): ./tools/tunnel_switch_probe/run.sh
 
 신호등 정지 분석: 웹 [녹화 시작] → 빨간불+정지선에서 몇 번 정지·출발 → [녹화 종료] 후
   python3 src/auto_control/tools/analyze_stops.py ~/auto_control_data/manual/<녹화 폴더>   (경로는 녹화 종료 메시지에 나옴)

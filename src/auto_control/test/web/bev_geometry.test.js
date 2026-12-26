@@ -40,7 +40,7 @@ server.listen(0, async () => {
   });
   const rendering = await p.evaluate(async () => {
     const point = [2.795, 0.475];  // 120×300 영상의 열 12, 행 20 중심
-    const frame = { ...latest, lane: { left: [], right: [], path: [] }, memory: [], detections: [], plan: null };
+    const frame = { lane: { left: [], right: [], path: [] }, memory: [], detections: [], plan: null, vehicle: {} };
     const raw = document.createElement("canvas");
     raw.width = 120; raw.height = 300;
     const rawCtx = raw.getContext("2d");

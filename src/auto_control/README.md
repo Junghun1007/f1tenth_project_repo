@@ -1,8 +1,7 @@
 # auto_control — 자동 주행
 
 차선 추종 + 콘 기억·회피 + 신호등 정지 + 앞차 추종 + duty-only 속도 제어 + 브라우저 GUI.
-주행 판단부는 `cone_drive_test`에서 실차 검증한 코드를 옮겨 왔다(파일 첫 줄에 출처). `cone_drive_test` 패키지를 지워도
-빌드·실행에 영향이 없다. 설계: `docs/superpowers/specs/2026-11-20-auto-control-cone-integration-design.md`
+주행 판단부는 `cone_drive_test`에서 실차 검증한 코드를 옮겨 왔다(파일 첫 줄에 출처, 원본 패키지는 삭제됨).
 
 ## 구성
 
@@ -52,7 +51,7 @@ ros2 launch vehicle_bringup auto_drive.launch.py tunnel_enabled:=true
 ```
 
 브라우저로 `http://<jetson-ip>:8765`를 연다. 인증이 없으므로 차량 전용 네트워크에서만 쓴다.
-수동 주행 launch, cone_drive_test 등 OAK·VESC를 쓰는 다른 실행은 끈다.
+수동 주행 launch 등 OAK·VESC를 쓰는 다른 실행은 끈다.
 
 ## 이탈 경계로 복귀
 
@@ -174,7 +173,6 @@ boundary_return과 관계없이, 새 경로가 0.3 m보다 짧아 따라갈 수 
 기본 실행은 회전 학습 YOLO11n-seg(`yolo.model_variant: 1`)를 FP16(`yolo.precision: 1`)으로 불러온다. 정차한 수동 상태에서 **파라미터 설정 → 장애물 → 객체 인식 모델**을 열어 YOLOX Tiny(0)로 바꾸거나 세그멘테이션 정밀도를 FP32(0), FP16(1), INT8(2) 중에서 고를 수 있다. Jetson은 모델을 불러올 때 엔진을 준비하고 시험 추론을 한다. 준비 중에는 주행 시작이 잠기며, 교체가 실패하면 현재 모델을 유지한다.
 
 세그멘테이션은 CAM_A에 정렬한 깊이에서 객체당 최대 256개, 프레임당 최대 2,048개 후보를 확인한다. 마스크 안의 유효한 깊이점으로 구한 객체 위치를 기존 콘 기억, 앞차 추종, Frenet 회피에 넘긴다. 카메라 프리뷰에서 회색 점은 마스크 밖 후보, 하늘색 점은 깊이가 있는 마스크 안 후보, 주황색 점은 깊이가 0인 마스크 안 후보다.
-- 실차 없이 화면 보기: `web/index.html?demo&still` (`&scene=red|green|lead|tunnel`, `&cam=1`, `&params=1`)
 
 ## 차선 모델 선택 (`lane.model`)
 

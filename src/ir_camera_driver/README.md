@@ -11,7 +11,7 @@ OAK-D Pro W의 CAM_B/C 모노 카메라와 IR emitter를 사용하는 독립 터
   RIGHT/CAM_C 렌즈 영상을 그대로 표시한다.
 
 OAK 장치는 한 프로세스가 배타적으로 연다. 이 패키지를 실행하는 동안
-`camera_driver`, `bev_processor`, `camera_height_estimator` 또는
+`camera_driver`, `bev_processor` 또는
 `depthai_ros_driver`를 동시에 실행하면 안 된다.
 
 ## 중앙 가상 시점 재투영

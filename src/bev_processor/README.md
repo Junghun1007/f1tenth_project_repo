@@ -211,7 +211,7 @@ manual_camera_height_m: 0.20
 - BEV 투영·수집 설정: `config/bev_config.yaml`
 - 카메라 설정: `camera_driver/config/camera_config.yaml`
 
-초기 IMU·바닥 평면 측정 구현은 `oak_startup` 공용 패키지로 분리되어 `depth_lidar`도 같은 알고리즘을 사용합니다. BEV의 기존 측정 파라미터와 처리 순서는 유지합니다. 기존 설치에서도 `oak_startup`과 `bev_processor`를 함께 다시 빌드해야 합니다.
+초기 IMU·바닥 평면 측정 구현은 `oak_startup` 공용 패키지로 분리되어 있습니다. BEV의 기존 측정 파라미터와 처리 순서는 유지합니다. 기존 설치에서도 `oak_startup`과 `bev_processor`를 함께 다시 빌드해야 합니다.
 
 ## auto_control 장애물 매핑용 기하 공유
 

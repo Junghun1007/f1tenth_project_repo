@@ -46,7 +46,7 @@ ros2 topic echo /rosout --field msg | grep -E "VESC CAN|ERPM source"
 ## 기존 경로 폐기 (CAN이 실차에서 안정적으로 확인된 뒤)
 
 1. `auto_drive.launch.py`의 `erpm_source` 기본값을 `can`으로 바꾼다 (UART 자동 전환은 남겨 둔다).
-2. 충분히 쓴 뒤 auto_drive에서 `vehicle_dynamics_node` 실행부를 지운다 (`manual_capture` 등 다른 launch가 쓰는지 먼저 확인).
+2. 충분히 쓴 뒤 auto_drive에서 `vehicle_dynamics_node` 실행부를 지운다 (다른 launch가 쓰는지 먼저 확인).
 3. vesc_bridge의 ERPM 조회 주기(`telemetry_rate_hz`)를 낮추거나 연결 확인용으로만 남긴다.
 
 ## 테스트 (ROS 없이)

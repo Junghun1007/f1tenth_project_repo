@@ -1,7 +1,6 @@
 # Jetson Launcher
 
 노트북(macOS · Windows · Linux)에서 젯슨에 SSH 키로 접속해 **상태 확인 → launch 실행/종료 → 웹 GUI 보기 → 원격 터미널**을 한 앱에서 한다.
-설계: `docs/superpowers/specs/2026-12-02-jetson-launcher-design.md`
 
 ## 처음 한 번 준비
 

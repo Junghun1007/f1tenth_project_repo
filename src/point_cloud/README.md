@@ -16,7 +16,7 @@ OAK의 **한 depth 프레임을 원본 해상도의 XYZ 점군으로 표시**하
 
 기존 프로젝트와 같은 ROS 2 C++ 환경 및 **DepthAI C++ 3.6+**가 필요하다.
 CAM_B/CAM_C 스테레오 카메라를 사용한다. 기본 dot 강도 0.5는 이를 지원하는 OAK Pro용이다.
-같은 OAK를 점유하는 `bev_processor`, `camera_driver`, `depth_lidar`, `ir_camera_driver` 등은 먼저 종료한다.
+같은 OAK를 점유하는 `bev_processor`, `camera_driver`, `ir_camera_driver` 등은 먼저 종료한다.
 이 실행은 독립 RViz 확인용이다. BEV 노드와 동시에 카메라를 열지 않는다.
 `oak_startup` 의존성이 추가되어 `--packages-up-to`로 함께 빌드한다. BEV CUDA 노드 빌드는 필요 없다.
 

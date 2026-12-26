@@ -48,8 +48,7 @@ PID가 가속/제동을 제어한다.
 설정은 [auto_control 문서](../auto_control/README.md)의 신호등 정지 항목을 참고한다.
 `/traffic_light/state`의 `state`는
 `0=UNKNOWN`, `1=RED`, `2=GREEN`이다. `traffic_light_enabled:=false`로 끄고
-차선 처리 지연을 비교할 수 있다. 상세 설정과 빌드는
-[신호등 패키지 문서](../traffic_detection_test/README.md)를 참고한다.
+차선 처리 지연을 비교할 수 있다.
 
 `vehicle_bringup` owns the launch files and runtime configuration used to
 start the F1TENTH vehicle. It replaces the former `vehicle_launcher` and
@@ -170,7 +169,7 @@ The theme uses the same window dimensions and a separate 15 FPS preview cap.
 Set `bev_theme_enable` / `bev_theme_preview_fps` in the selected line detector YAML.
 The live speed HUD follows the controller's `current_speed_topic`; traffic model
 FPS is measured in the shared detector process. Build the changed packages together:
-`bev_handoff line_detactor traffic_detection_test vehicle_bringup`.
+`bev_handoff line_detactor vehicle_bringup`.
 
 The pipeline is `camera_driver -> bev_processor -> line_detactor -> auto_control`.
 `auto_drive.launch.py` loads the first three perception components into the same
